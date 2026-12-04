@@ -7,7 +7,8 @@
 // Brief, writes a User Story's Notes, gives it its Labels and archives it, lists and writes the Project's Tasks, marks
 // them done or back to do and links them to its User Stories, and lists, reads, creates and changes the Project's
 // Sheets, gives them their Labels and links them to its Tasks and to its User Stories, through Specster's API, with
-// that token, or the one SPECSTER_TOKEN gives. It also says its version, without Specster.
+// that token, or the one SPECSTER_TOKEN gives. It also says its version, without Specster. It follows no redirection:
+// should Specster have moved to another address, it says how to reach it there, and sends it nothing.
 
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -178,6 +179,13 @@ const TOKEN_REFUSED = {
 // A message for the User, printed as it is, without a stack trace.
 class UserError extends Error {}
 
+// How the command named the Specster it calls, by the address it calls it at, which `notedAs` fills as the command finds
+// that address, before any call: through the folder's link to a Project, `{ project }`, or by an address given,
+// `{ address }`, a Release's for one, or the one login, status and logout take outside a linked folder. Should Specster
+// answer there with a redirection to another origin, it says what the command then says to do. The CLI's only state
+// that changes, as a command runs once per process.
+const NAMED_BY = new Map();
+
 const COMMANDS = {
   "--version": printVersion,
   login,
@@ -320,13 +328,15 @@ async function logout(args) {
 function specsterAddress(args) {
   if (args.length === 0) {
     const link = folderLink();
-    return link ? new URL(link.url).origin : DEFAULT_ADDRESS;
+    return link
+      ? notedAs(new URL(link.url).origin, { project: link.project })
+      : notedAs(DEFAULT_ADDRESS, { address: DEFAULT_ADDRESS });
   }
   const given = args.length === 1 && URL.canParse(args[0]) ? new URL(args[0]) : null;
   if (!given || (given.protocol !== "https:" && given.protocol !== "http:")) {
     throw new UserError(`Donnez l'adresse de Specster, comme https://specster.fr.\n\n${USAGE}`);
   }
-  return given.origin;
+  return notedAs(given.origin, { address: args[0] });
 }
 
 // The account Specster at this address says the token is of, its email for one, or null when it refuses the token.
@@ -1216,7 +1226,9 @@ function named(reference, prefix, collection) {
   const byAddress = new RegExp(`^(https?://[^/]+)/projets/([0-9a-f-]{36})/${collection}/([1-9][0-9]*)/?$`, "i").exec(reference ?? "");
   const byNumber = new RegExp(`^${prefix}-([1-9][0-9]*)$`, "i").exec(reference ?? "");
   if (!byAddress && !byNumber) return null;
-  const { url, project } = byAddress ? { url: byAddress[1], project: byAddress[2] } : linkedProject();
+  const { url, project } = byAddress
+    ? { url: notedAs(byAddress[1], { address: reference }), project: byAddress[2] }
+    : linkedProject();
   const number = byAddress ? byAddress[3] : byNumber[1];
   return { name: `${prefix}-${number}`, url, project, path: `/api/projets/${project}/${collection}/${number}` };
 }
@@ -1256,6 +1268,7 @@ function linkedProject() {
   if (!link) {
     throw new UserError("Ce dossier n'est relié à aucun projet : lancez d'abord specster init <adresse du projet>.");
   }
+  notedAs(link.url, { project: link.project });
   return link;
 }
 
@@ -1422,7 +1435,9 @@ async function api(url, apiPath, options = {}, sent = commandToken(url)) {
 // Specster's answer, read as JSON unless asked for as text or as bytes, to a request sent with the token, if one is
 // given. Its errors come with a message for the User, in French, but for a 404 when `ifNotFound` is given, which it
 // answers instead: a path a Specster older than the CLI doesn't serve; and for a 401, the token refused, when
-// `ifRefused` is.
+// `ifRefused` is. It follows no redirection, so that nothing, the token least of all, ever goes to an address the
+// command didn't name: one to another origin is Specster moved there, which the command stops on, saying what to do;
+// one to the same origin, an answer the CLI doesn't expect.
 async function request(url, apiPath, options = {}) {
   const { method = "GET", body, contentType, as = "json", token, ifNotFound, ifRefused } = options;
   const headers = {
@@ -1431,9 +1446,15 @@ async function request(url, apiPath, options = {}) {
   };
   let response;
   try {
-    response = await fetch(url + apiPath, { method, headers, body });
+    response = await fetch(url + apiPath, { method, headers, body, redirect: "manual" });
   } catch (error) {
     throw new UserError(`Specster ne répond pas à ${url} : ${error.cause?.message ?? error.message}`);
+  }
+  if (response.status >= 300 && response.status < 400) {
+    await response.body?.cancel();
+    const movedTo = otherOrigin(url, url + apiPath, response.headers.get("location"));
+    if (movedTo) throw new UserError(movedMessage(url, movedTo));
+    throw new UserError(`Specster a répondu ${response.status}.`);
   }
   if (!response.ok) {
     if (response.status === 404 && ifNotFound !== undefined) return ifNotFound;
@@ -1449,4 +1470,41 @@ async function request(url, apiPath, options = {}) {
   }
   if (as === "bytes") return Buffer.from(await response.arrayBuffer());
   return as === "text" ? response.text() : response.json();
+}
+
+// The origin a redirection's Location leads to, read against the address requested, when it is one of the web other
+// than that of Specster at `url`. Null without a Location, or with one that leads to no such origin.
+function otherOrigin(url, requested, location) {
+  if (location === null || !URL.canParse(location, requested)) return null;
+  const to = new URL(location, requested);
+  const web = to.protocol === "https:" || to.protocol === "http:";
+  return web && to.origin !== new URL(url).origin ? to.origin : null;
+}
+
+// What a command says when Specster, at the address it calls, has moved to another origin: the old origin and the new,
+// then, as the command named Specster, how to link the folder again to its Project there, then connect the CLI there,
+// or the address given, at the new origin. It changes neither the folder's link nor the tokens: the old one, stored
+// under the old origin, stays there, and Specster takes it until it is revoked.
+function movedMessage(url, to) {
+  const moved = `Specster a changé d'adresse : ${new URL(url).origin} → ${to}.`;
+  const namedBy = NAMED_BY.get(url) ?? { address: url };
+  if ("project" in namedBy) {
+    return `${moved} Reliez de nouveau ce dossier avec specster init ${to}/projets/${namedBy.project}, puis reconnectez la CLI avec specster login.`;
+  }
+  return `${moved} Utilisez la nouvelle adresse : ${atOrigin(namedBy.address, to)}.`;
+}
+
+// The address at another origin, its path, its query and its fragment kept: https://specster.fr/projets/…/releases/5
+// at https://specster.dev is https://specster.dev/projets/…/releases/5, and https://specster.fr is https://specster.dev,
+// without the « / » of a path empty.
+function atOrigin(address, origin) {
+  const { pathname, search, hash } = new URL(address);
+  return `${origin}${pathname === "/" ? "" : pathname}${search}${hash}`;
+}
+
+// Notes, in NAMED_BY, how the command named the address of Specster it calls, for what it says should Specster have
+// moved, and gives that address back.
+function notedAs(url, namedBy) {
+  NAMED_BY.set(url, namedBy);
+  return url;
 }

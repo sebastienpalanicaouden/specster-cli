@@ -75,6 +75,24 @@ Before v0.11.0, you stored the token yourself, in the Keychain's `specster` entr
 
 The old token works until you delete it in « Mon compte », « Jetons personnels ».
 
+### When Specster moves
+
+The CLI follows no redirection. Should Specster answer with one to another origin, as https://specster.fr will once Specster is served at https://specster.dev, any command, `login`, `status` and `logout` included, stops there, on the standard error, with 1, whatever the new address. It sends nothing to the new address, its token least of all, rewrites no `.specster.json` and touches neither the Keychain nor `tokens.json`: the old token stays stored under the old address, and Specster still takes it until you revoke it.
+
+What it says depends on where the address came from. From the folder's link, `.specster.json`, which `login`, `status` and `logout` also take when given no address in a linked folder, it gives the two commands to run, with the Project's whole address at the new origin, after which the command works again:
+
+```
+Specster a changé d'adresse : https://specster.fr → https://specster.dev. Reliez de nouveau ce dossier avec specster init https://specster.dev/projets/<id>, puis reconnectez la CLI avec specster login.
+```
+
+From an address given, a Release's, a User Story's or a Sheet's, or the one given to `login`, `status` or `logout`, it gives that address at the new origin, to use instead, without a word of `init`:
+
+```
+Specster a changé d'adresse : https://specster.fr → https://specster.dev. Utilisez la nouvelle adresse : https://specster.dev/projets/<id>/releases/5.
+```
+
+So does the address that `login`, `status` and `logout` take outside a linked folder when given none, such as « Utilisez la nouvelle adresse : https://specster.dev. ». A redirection within the same origin is an answer the CLI doesn't expect, as any other: the command stops on « Specster a répondu 308. », with its code, and follows it no more.
+
 ## Commands
 
 ```sh
