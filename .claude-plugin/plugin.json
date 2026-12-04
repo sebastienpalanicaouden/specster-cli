@@ -5,7 +5,7 @@
   "author": {
     "name": "Sébastien Palanicaouden"
   },
-  "homepage": "https://specster.fr",
+  "homepage": "https://specster.dev",
   "repository": "https://github.com/sebastienpalanicaouden/specster-cli",
   "license": "MIT",
   "keywords": ["specster", "spec", "release", "user-story", "grilling"],

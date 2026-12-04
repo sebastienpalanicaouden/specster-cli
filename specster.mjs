@@ -21,7 +21,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 const CONFIG_FILE = ".specster.json";
 
 // The Specster a command such as login connects to, given no address, in a folder linked to nothing.
-const DEFAULT_ADDRESS = "https://specster.fr";
+const DEFAULT_ADDRESS = "https://specster.dev";
 
 // The program of macOS that keeps the Keychain, which the CLI runs to store its tokens there and read them back.
 // SPECSTER_SECURITY names another in its place, such as /usr/bin/false, to see by hand what login does when the
@@ -99,7 +99,7 @@ Une User Story se désigne par US-n dans un dossier relié, ou par son adresse.
 Une Release se désigne par R-n dans un dossier relié, ou par son adresse.
 Une tâche se désigne par T-n, dans un dossier relié seulement.
 Une fiche se désigne par F-n dans un dossier relié, ou, pour label add et label remove, par son adresse.
-Sans adresse, login, status et logout prennent le Specster du dossier relié, ou https://specster.fr.
+Sans adresse, login, status et logout prennent le Specster du dossier relié, ou https://specster.dev.
 Connectez la CLI par specster login. Si SPECSTER_TOKEN est défini, il passe avant le jeton rangé.`;
 
 // As Specster's pages show them, such as « 29 octobre 2026 à 15:51 », in Paris time.
@@ -324,7 +324,7 @@ async function logout(args) {
 }
 
 // The address of Specster that login, status and logout connect to, by its origin: the one given, or else that of the
-// folder's link to a Project, or else https://specster.fr. Anything else given, --help included, is refused before any
+// folder's link to a Project, or else https://specster.dev. Anything else given, --help included, is refused before any
 // call.
 function specsterAddress(args) {
   if (args.length === 0) {
@@ -335,7 +335,7 @@ function specsterAddress(args) {
   }
   const given = args.length === 1 && URL.canParse(args[0]) ? new URL(args[0]) : null;
   if (!given || (given.protocol !== "https:" && given.protocol !== "http:")) {
-    throw new UserError(`Donnez l'adresse de Specster, comme https://specster.fr.\n\n${USAGE}`);
+    throw new UserError(`Donnez l'adresse de Specster, comme https://specster.dev.\n\n${USAGE}`);
   }
   return notedAs(given.origin, { address: args[0] });
 }
@@ -1495,9 +1495,9 @@ function movedMessage(url, to) {
   return `${moved} Utilisez la nouvelle adresse : ${atOrigin(namedBy.address, to)}.`;
 }
 
-// The address at another origin, its path, its query and its fragment kept: https://specster.fr/projets/…/releases/5
-// at https://specster.dev is https://specster.dev/projets/…/releases/5, and https://specster.fr is https://specster.dev,
-// without the « / » of a path empty.
+// The address at another origin, its path, its query and its fragment kept: <old origin>/projets/…/releases/5 at
+// <new origin> is <new origin>/projets/…/releases/5, and <old origin> is <new origin>, without the « / » of a path
+// empty.
 function atOrigin(address, origin) {
   const { pathname, search, hash } = new URL(address);
   return `${origin}${pathname === "/" ? "" : pathname}${search}${hash}`;

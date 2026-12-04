@@ -1,6 +1,6 @@
 # specster-cli
 
-[Specster](https://specster.fr) from the command line, for a terminal or an agent such as Claude Code: connect it to Specster through your browser, link a folder to a Project, list its User Stories, create them and change their sentences, group them in Releases, read and add to a Release's Interview and Spec Versions, give it a Tag, write the Notes of a Release or a User Story, give them their Labels and archive them, and note the Project's Tasks, mark them done and link them to its User Stories, and list, read, create and change its Sheets, give them their Labels and link them to its Tasks and to its User Stories, those of a Release's User Stories named when it is loaded and given with their HTML in its Brief. A single file with no dependencies, for Node.js 20 or later.
+[Specster](https://specster.dev) from the command line, for a terminal or an agent such as Claude Code: connect it to Specster through your browser, link a folder to a Project, list its User Stories, create them and change their sentences, group them in Releases, read and add to a Release's Interview and Spec Versions, give it a Tag, write the Notes of a Release or a User Story, give them their Labels and archive them, and note the Project's Tasks, mark them done and link them to its User Stories, and list, read, create and change its Sheets, give them their Labels and link them to its Tasks and to its User Stories, those of a Release's User Stories named when it is loaded and given with their HTML in its Brief. A single file with no dependencies, for Node.js 20 or later.
 
 ## Run it
 
@@ -30,22 +30,22 @@ specster login
 It asks Specster for a code, opens your browser on the page of that code, « Connecter la CLI », and prints, line by line:
 
 ```
-Ouverture du navigateur sur https://specster.fr/cli?code=WDJB-MJHT
+Ouverture du navigateur sur https://specster.dev/cli?code=WDJB-MJHT
 Vérifiez que la page affiche le code WDJB-MJHT, puis cliquez « Autoriser ».
 En attente de votre autorisation (10 minutes au plus)…
 ```
 
-On that page, signing in first if Specster asks, check that it shows the same code and the name of your computer, and click « Autoriser ». The terminal then says « Connecté en tant que camille@popote.fr sur https://specster.fr. Jeton rangé dans le Trousseau. ». The token shows in « Mon compte », « Jetons personnels », under the name the page gave it, « CLI · <computer> » unless you changed it there, and is deleted there as the others are. « Refuser » ends `login` on « Connexion refusée dans le navigateur. », and 10 minutes without an answer on « Le code a expiré : relancez specster login. ». One address gets at most 10 codes an hour, past which `login` stops on « Trop de demandes de code : réessayez dans une heure. ».
+On that page, signing in first if Specster asks, check that it shows the same code and the name of your computer, and click « Autoriser ». The terminal then says « Connecté en tant que camille@popote.fr sur https://specster.dev. Jeton rangé dans le Trousseau. ». The token shows in « Mon compte », « Jetons personnels », under the name the page gave it, « CLI · <computer> » unless you changed it there, and is deleted there as the others are. « Refuser » ends `login` on « Connexion refusée dans le navigateur. », and 10 minutes without an answer on « Le code a expiré : relancez specster login. ». One address gets at most 10 codes an hour, past which `login` stops on « Trop de demandes de code : réessayez dans une heure. ».
 
 The token is never printed, nor written in a program's arguments. On a Mac, unless `SPECSTER_CONFIG_DIR` is set, it goes to your default Keychain, as an entry of service `specster-cli` whose account is the address of Specster. Elsewhere, it goes to `~/.config/specster/tokens.json`, a file only you can read (0600), in a folder only you can open (0700), and the last line ends on « Jeton rangé dans ~/.config/specster/ ». Every command reads it back from there: there is no line to add to `~/.zshrc`, nor Claude Code to restart. Should the Keychain refuse the token, `login` revokes it at once, stores it nowhere else, and stops on « Le Trousseau a refusé le jeton : définissez SPECSTER_CONFIG_DIR pour le ranger dans un fichier. ».
 
-`login`, `status` and `logout` take the address of a Specster, whose origin alone counts, such as `specster login http://localhost:3000`; without one, that of the folder's Project, linked by `init`, or else https://specster.fr. Anything else, `--help` included, gets « Donnez l'adresse de Specster, comme https://specster.fr. » and the usage. The CLI stores one token for each address, and every other command sends the one of the address it acts on, that of the linked folder or of the Release or User Story given by its address, unless `SPECSTER_TOKEN` is set.
+`login`, `status` and `logout` take the address of a Specster, whose origin alone counts, such as `specster login http://localhost:3000`; without one, that of the folder's Project, linked by `init`, or else https://specster.dev. Anything else, `--help` included, gets « Donnez l'adresse de Specster, comme https://specster.dev. » and the usage. The CLI stores one token for each address, and every other command sends the one of the address it acts on, that of the linked folder or of the Release or User Story given by its address, unless `SPECSTER_TOKEN` is set.
 
-Already connected with a token that works, `login` says « Déjà connecté en tant que camille@popote.fr sur https://specster.fr. » and stops: to change accounts, run `specster logout`, then `specster login`. Without a token, a command says « La CLI n'est pas connectée à specster.fr : lancez specster login. », the host with its port, such as `localhost:3000`. When Specster refuses the stored token, deleted in « Mon compte » or by an Administrator's `user:reset-password`, which deletes them all, it says « Le jeton rangé a été refusé (supprimé ou révoqué) : lancez specster login. », and `login` connects again.
+Already connected with a token that works, `login` says « Déjà connecté en tant que camille@popote.fr sur https://specster.dev. » and stops: to change accounts, run `specster logout`, then `specster login`. Without a token, a command says « La CLI n'est pas connectée à specster.dev : lancez specster login. », the host with its port, such as `localhost:3000`. When Specster refuses the stored token, deleted in « Mon compte » or by an Administrator's `user:reset-password`, which deletes them all, it says « Le jeton rangé a été refusé (supprimé ou révoqué) : lancez specster login. », and `login` connects again.
 
-`specster status` says whose account the CLI is connected with, on which address, and where its token comes from: « Connecté en tant que camille@popote.fr sur https://specster.fr, avec le jeton rangé dans le Trousseau. », « …, avec le jeton rangé dans ~/.config/specster/. » or « …, avec le jeton de SPECSTER_TOKEN. ». Without a token, or with one refused, it says what any command would.
+`specster status` says whose account the CLI is connected with, on which address, and where its token comes from: « Connecté en tant que camille@popote.fr sur https://specster.dev, avec le jeton rangé dans le Trousseau. », « …, avec le jeton rangé dans ~/.config/specster/. » or « …, avec le jeton de SPECSTER_TOKEN. ». Without a token, or with one refused, it says what any command would.
 
-`specster logout` revokes the stored token in Specster, where it leaves « Jetons personnels », then erases it from this computer: « Déconnecté de https://specster.fr : le jeton est révoqué et effacé de cette machine. ». A token already deleted in « Mon compte » is erased all the same. Should Specster not answer, `logout` keeps the token and stops on the error, to be run again; should the Keychain fail to erase it, it stops on « Le jeton est révoqué, mais le Trousseau ne l'a pas effacé : relancez specster logout. ». Without a stored token, it says « Aucun jeton rangé pour https://specster.fr. ». With `SPECSTER_TOKEN` set, which it neither sends nor touches, it adds « SPECSTER_TOKEN reste défini : retirez-le vous-même. ».
+`specster logout` revokes the stored token in Specster, where it leaves « Jetons personnels », then erases it from this computer: « Déconnecté de https://specster.dev : le jeton est révoqué et effacé de cette machine. ». A token already deleted in « Mon compte » is erased all the same. Should Specster not answer, `logout` keeps the token and stops on the error, to be run again; should the Keychain fail to erase it, it stops on « Le jeton est révoqué, mais le Trousseau ne l'a pas effacé : relancez specster logout. ». Without a stored token, it says « Aucun jeton rangé pour https://specster.dev. ». With `SPECSTER_TOKEN` set, which it neither sends nor touches, it adds « SPECSTER_TOKEN reste défini : retirez-le vous-même. ».
 
 What `login`, `status` and `logout` say goes to the standard output, line by line, « Déjà connecté » and « Aucun jeton rangé » included, with 0; what they refuse, to the standard error, with 1. An agent following the rules that `init` writes, or the plugin, runs `specster login` itself, in the background, when the CLI isn't connected: it gives you the code to check on the page before you click « Autoriser ».
 
@@ -54,7 +54,7 @@ What `login`, `status` and `logout` say goes to the standard output, line by lin
 `specster login` works the same, the token going to `~/.config/specster/tokens.json`. With a screen, `DISPLAY` or `WAYLAND_DISPLAY` set, the CLI opens the page with `xdg-open`. Without one, as over SSH, it opens nothing, rather than start a text browser in the terminal, and its first line becomes:
 
 ```
-Ouvrez https://specster.fr/cli?code=WDJB-MJHT dans votre navigateur.
+Ouvrez https://specster.dev/cli?code=WDJB-MJHT dans votre navigateur.
 ```
 
 Open that address in a browser on any computer, check the code and click « Autoriser »: the CLI only sends requests out to Specster, so no port needs forwarding over SSH. `specster login --no-browser` does the same anywhere, a Mac included, and a browser that fails to open counts as none.
@@ -77,21 +77,21 @@ The old token works until you delete it in « Mon compte », « Jetons personnel
 
 ### When Specster moves
 
-The CLI follows no redirection. Should Specster answer with one to another origin, as https://specster.fr will once Specster is served at https://specster.dev, any command, `login`, `status` and `logout` included, stops there, on the standard error, with 1, whatever the new address. It sends nothing to the new address, its token least of all, rewrites no `.specster.json` and touches neither the Keychain nor `tokens.json`: the old token stays stored under the old address, and Specster still takes it until you revoke it.
+The CLI follows no redirection. Should Specster answer with one to another origin, as its old address does once Specster is served at a new one, any command, `login`, `status` and `logout` included, stops there, on the standard error, with 1, whatever the new address. It sends nothing to the new address, its token least of all, rewrites no `.specster.json` and touches neither the Keychain nor `tokens.json`: the old token stays stored under the old address, and Specster still takes it until you revoke it.
 
 What it says depends on where the address came from. From the folder's link, `.specster.json`, which `login`, `status` and `logout` also take when given no address in a linked folder, it gives the two commands to run, with the Project's whole address at the new origin, after which the command works again:
 
 ```
-Specster a changé d'adresse : https://specster.fr → https://specster.dev. Reliez de nouveau ce dossier avec specster init https://specster.dev/projets/<id>, puis reconnectez la CLI avec specster login.
+Specster a changé d'adresse : <old origin> → <new origin>. Reliez de nouveau ce dossier avec specster init <new origin>/projets/<id>, puis reconnectez la CLI avec specster login.
 ```
 
 From an address given, a Release's, a User Story's or a Sheet's, or the one given to `login`, `status` or `logout`, it gives that address at the new origin, to use instead, without a word of `init`:
 
 ```
-Specster a changé d'adresse : https://specster.fr → https://specster.dev. Utilisez la nouvelle adresse : https://specster.dev/projets/<id>/releases/5.
+Specster a changé d'adresse : <old origin> → <new origin>. Utilisez la nouvelle adresse : <new origin>/projets/<id>/releases/5.
 ```
 
-So does the address that `login`, `status` and `logout` take outside a linked folder when given none, such as « Utilisez la nouvelle adresse : https://specster.dev. ». A redirection within the same origin is an answer the CLI doesn't expect, as any other: the command stops on « Specster a répondu 308. », with its code, and follows it no more.
+So does https://specster.dev, the address that `login`, `status` and `logout` take outside a linked folder when given none: « Utilisez la nouvelle adresse : <new origin>. ». A redirection within the same origin is an answer the CLI doesn't expect, as any other: the command stops on « Specster a répondu 308. », with its code, and follows it no more.
 
 An agent following the rules that `init` writes, or the plugin, acts on either message itself: it runs the `specster init` the first one gives, then `specster login` in the background, giving you the code to check before you click « Autoriser », then its command again; on the second one, it runs its command again at the new address.
 
@@ -142,7 +142,7 @@ specster load US-n [vN]                    # prints the User Story's Release the
 specster brief R-n                         # prints the Release's Brief: its User Stories with their Notes and Tasks, their Sheets with their HTML, its own Notes, and what isn't loaded
 ```
 
-`init` takes the Project's address as your browser shows it, such as `https://specster.fr/projets/<id>`, and writes `.specster.json` in the current folder. It also writes the « Meta-specs » and « Fiches » sections of that folder's `CLAUDE.md`, the agent's rules on meta-specs and on Sheets, each unless it is already there, as « Link a repo » says. The other commands then find it in that folder or the nearest one above, as git does, so `R-3` or `US-2` is enough. A command acting on one Release or User Story also takes its address instead, such as `https://specster.fr/projets/<id>/releases/3` or `https://specster.fr/projets/<id>/us/2`, which needs no linked folder, and `label add` and `label remove` take a Sheet's too, such as `https://specster.fr/projets/<id>/fiches/4`. The User Stories that `release create`, `release add` and `release remove` name go by `US-n` alone, and `release create`, `us create` and `us list` need the link.
+`init` takes the Project's address as your browser shows it, such as `https://specster.dev/projets/<id>`, and writes `.specster.json` in the current folder. It also writes the « Meta-specs » and « Fiches » sections of that folder's `CLAUDE.md`, the agent's rules on meta-specs and on Sheets, each unless it is already there, as « Link a repo » says. The other commands then find it in that folder or the nearest one above, as git does, so `R-3` or `US-2` is enough. A command acting on one Release or User Story also takes its address instead, such as `https://specster.dev/projets/<id>/releases/3` or `https://specster.dev/projets/<id>/us/2`, which needs no linked folder, and `label add` and `label remove` take a Sheet's too, such as `https://specster.dev/projets/<id>/fiches/4`. The User Stories that `release create`, `release add` and `release remove` name go by `US-n` alone, and `release create`, `us create` and `us list` need the link.
 
 `us create`, `us edit`, `interview add`, `spec-version add`, `note add`, `note edit`, `task add`, `task edit`, `sheet create` and `sheet edit` read the standard input, for instance from a heredoc, so nothing needs to be saved to a file, and an apostrophe needs no quoting:
 
@@ -169,7 +169,7 @@ US-14 · En tant qu'utilisateur, je veux que l'agent crée une User Story,
 afin de ne pas la recopier à la main.
 ```
 
-Without any, it prints « Ce projet n'a pas encore de User Story. ». It takes no argument: given one, whatever it is, it prints the usage. Against a Specster older than the CLI, which serves only the creation of a User Story there, it prints « Specster, à https://specster.fr, ne connaît pas encore cette commande : il est plus ancien que la CLI. », as any command newer than Specster does.
+Without any, it prints « Ce projet n'a pas encore de User Story. ». It takes no argument: given one, whatever it is, it prints the usage. Against a Specster older than the CLI, which serves only the creation of a User Story there, it prints « Specster, à https://specster.dev, ne connaît pas encore cette commande : il est plus ancien que la CLI. », as any command newer than Specster does.
 
 `release list` prints a line per Release, in progress or archived, skipping what it lacks, such as « R-3 · Écrire et publier · archivée · tag v1.2.0 · US-2, US-3, US-5 · merged », with « aucune User Story » for an empty one. `release create` sends two requests: when the User Stories are refused, the Release stays, already announced, and the command exits with 1. `release add` and `release remove` change all the User Stories named or none, and print a line for each, then the warning when the group now differs from what the Current Spec Version covers: « Le groupe a changé depuis v1 : US-8 ajoutée, US-5 retirée. Ajoutez une version de spec pour qu'elle couvre le groupe actuel. ». A User Story is in one Release at most, and leaves it before entering another. `release tag` takes its text as one argument, between quotes when it has spaces, and `""` takes the Tag off. `release add`, `release remove`, `release tag`, `release archive` and `release unarchive` may run again without risk: nothing changes the second time.
 
