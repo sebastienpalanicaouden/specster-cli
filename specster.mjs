@@ -7,7 +7,8 @@
 // Brief, writes a User Story's Notes, gives it its Labels and archives it, lists and writes the Project's Tasks, marks
 // them done or back to do and links them to its User Stories, and lists, reads, creates and changes the Project's
 // Sheets, gives them their Labels and links them to its Tasks and to its User Stories, through Specster's API, with
-// that token, or the one SPECSTER_TOKEN gives. It also says its version, without Specster.
+// that token, or the one SPECSTER_TOKEN gives. It also says its version, without Specster. It follows no redirection:
+// should Specster have moved to another address, it says how to reach it there, and sends it nothing.
 
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -20,7 +21,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 const CONFIG_FILE = ".specster.json";
 
 // The Specster a command such as login connects to, given no address, in a folder linked to nothing.
-const DEFAULT_ADDRESS = "https://specster.fr";
+const DEFAULT_ADDRESS = "https://specster.dev";
 
 // The program of macOS that keeps the Keychain, which the CLI runs to store its tokens there and read them back.
 // SPECSTER_SECURITY names another in its place, such as /usr/bin/false, to see by hand what login does when the
@@ -98,7 +99,7 @@ Une User Story se désigne par US-n dans un dossier relié, ou par son adresse.
 Une Release se désigne par R-n dans un dossier relié, ou par son adresse.
 Une tâche se désigne par T-n, dans un dossier relié seulement.
 Une fiche se désigne par F-n dans un dossier relié, ou, pour label add et label remove, par son adresse.
-Sans adresse, login, status et logout prennent le Specster du dossier relié, ou https://specster.fr.
+Sans adresse, login, status et logout prennent le Specster du dossier relié, ou https://specster.dev.
 Connectez la CLI par specster login. Si SPECSTER_TOKEN est défini, il passe avant le jeton rangé.`;
 
 // As Specster's pages show them, such as « 29 octobre 2026 à 15:51 », in Paris time.
@@ -112,8 +113,9 @@ const DAY_FORMAT = new Intl.DateTimeFormat("fr-FR", { dateStyle: "long", timeZon
 const INSTRUCTIONS_FILE = "CLAUDE.md";
 
 // How specs and tickets cite a meta-spec, how an agent loads it, connects the CLI by `specster login` when it isn't,
-// creates User Stories in the words of those already there, notes Tasks, archives a Release once delivered and gives it
-// its Tag: word for word what the README gives to paste by hand.
+// links the folder again by `specster init` when Specster moved, creates User Stories in the words of those already
+// there, notes Tasks, archives a Release once delivered and gives it its Tag: word for word what the README gives to
+// paste by hand.
 const META_SPECS_HEADING = /^### Meta-specs[ \t]*$/m;
 const META_SPECS_SECTION = [
   "### Meta-specs",
@@ -122,7 +124,7 @@ const META_SPECS_SECTION = [
   "",
   "- A spec or ticket written from a meta-spec opens with « Meta-spec : R-n vN. Elle fait foi pour l'apparence et le comportement de ce qu'elle change, l'app réelle pour le reste de chaque écran, sauf les exceptions écrites ici ; ses commandes de démonstration ne font pas partie de la feature. », naming the exact version, and lists those exceptions. Each ticket repeats the line, for `/implement` reads the ticket alone.",
   "- Before implementing a ticket that cites a meta-spec, load that version: `specster load R-n vN`, or `npx --yes github:sebastienpalanicaouden/specster-cli load R-n vN` where `specster` isn't installed. When the CLI isn't connected, connect it as below rather than working from the ticket alone. Older specs and tickets name a User Story instead, which `specster load US-n vN` still reads, through its Release.",
-  "- When the CLI says it isn't connected, « La CLI n'est pas connectée à … : lancez specster login. », or that its stored token was refused, « Le jeton rangé a été refusé (supprimé ou révoqué) : lancez specster login. », run `specster login` yourself, in the background, through `npx` as above. Give the User the code it prints, and ask them to check it on the page it opens in their browser, or at the address it prints when it opens none, then to click « Autoriser ». Once it prints « Connecté en tant que … », run your command again and carry on; should it exit with 1 instead, give the User its message. When the CLI says « Le jeton de SPECSTER_TOKEN est refusé : retirez-le ou remplacez-le. », ask the User to remove `SPECSTER_TOKEN` or replace its token, in their own terminal rather than in the conversation: it comes before the token `specster login` stores.",
+  "- When the CLI says it isn't connected, « La CLI n'est pas connectée à … : lancez specster login. », or that its stored token was refused, « Le jeton rangé a été refusé (supprimé ou révoqué) : lancez specster login. », run `specster login` yourself, in the background, through `npx` as above. Give the User the code it prints, and ask them to check it on the page it opens in their browser, or at the address it prints when it opens none, then to click « Autoriser ». Once it prints « Connecté en tant que … », run your command again and carry on; should it exit with 1 instead, give the User its message. When the CLI says Specster moved, « Specster a changé d'adresse : … », run the `specster init` it gives yourself, then `specster login` as just said, giving the User its code and waiting for their « Autoriser », then run your command again; when it gives a new address to use instead, « Utilisez la nouvelle adresse : … », run your command again with that address. When the CLI says « Le jeton de SPECSTER_TOKEN est refusé : retirez-le ou remplacez-le. », ask the User to remove `SPECSTER_TOKEN` or replace its token, in their own terminal rather than in the conversation: it comes before the token `specster login` stores.",
   "- To create a User Story in the linked Project, or change its sentence, run `specster us create`, or `specster us edit US-n`, with the sentence on its standard input, through `npx` as above. Write the sentence as « En tant que …, je veux …, afin de … », when creating as when editing. When the role, the need or the benefit is missing, ask the User for it rather than inventing it; when all three are there, create or edit without asking for confirmation. Before creating one, run `specster us list` and write the sentence in the words the existing ones use, for the role as for the domain's terms; when one already seems to say the same, name it in one line, such as « US-12 dit déjà : « … ». La créer quand même ? », and create it only once the User says yes.",
   "- To read the Tasks of the linked Project, run `specster task list`, or `specster task list --done` for those done, through `npx` as above. When the User asks you to note a Task, add it at once with `specster task add`, its text on its standard input. When, while working, you notice something to do outside your current work, propose it in one line, such as « Ajouter la tâche : … ? », and add it only once the User says yes: unlike a User Story, a Task is never added unasked. When you create a User Story from a Task, link them on your own with `specster task link T-n US-n`. Change a Task's text, delete it, mark it done or back to do (`specster task edit T-n`, `task delete T-n`, `task done T-n`, `task undone T-n`) only when the User asks, never on your own.",
   "- After merging a PR, archive each Release it delivers, without waiting for the deploy tag. The tickets the PR closed name their Releases (« Meta-spec : R-n vN »). A Release is delivered once its spec and every ticket citing « Meta-spec : R-n » are closed (check each citation is R-n itself, not R-n0); while one of them is open, it stays in progress. For each one delivered, add its delivery Note, give « merged » to it and to each of its User Stories, archive it, and tell the User in one line: `specster note add R-n` with the Note on its standard input, then `specster label add R-n merged`, then `specster label add US-n merged` for each of its User Stories, then `specster release archive R-n`, through `npx` as above. If a Label can't be given, for instance because its list has no « merged » Label, archive it all the same and say so in that line. Give no other Label unless the User asks. The Note, in French, on this model:",
@@ -177,6 +179,13 @@ const TOKEN_REFUSED = {
 
 // A message for the User, printed as it is, without a stack trace.
 class UserError extends Error {}
+
+// How the command named the Specster it calls, by the address it calls it at, which `notedAs` fills as the command finds
+// that address, before any call: through the folder's link to a Project, `{ project }`, or by an address given,
+// `{ address }`, a Release's for one, or the one login, status and logout take outside a linked folder. Should Specster
+// answer there with a redirection to another origin, it says what the command then says to do. The CLI's only state
+// that changes, as a command runs once per process.
+const NAMED_BY = new Map();
 
 const COMMANDS = {
   "--version": printVersion,
@@ -315,18 +324,20 @@ async function logout(args) {
 }
 
 // The address of Specster that login, status and logout connect to, by its origin: the one given, or else that of the
-// folder's link to a Project, or else https://specster.fr. Anything else given, --help included, is refused before any
+// folder's link to a Project, or else https://specster.dev. Anything else given, --help included, is refused before any
 // call.
 function specsterAddress(args) {
   if (args.length === 0) {
     const link = folderLink();
-    return link ? new URL(link.url).origin : DEFAULT_ADDRESS;
+    return link
+      ? notedAs(new URL(link.url).origin, { project: link.project })
+      : notedAs(DEFAULT_ADDRESS, { address: DEFAULT_ADDRESS });
   }
   const given = args.length === 1 && URL.canParse(args[0]) ? new URL(args[0]) : null;
   if (!given || (given.protocol !== "https:" && given.protocol !== "http:")) {
-    throw new UserError(`Donnez l'adresse de Specster, comme https://specster.fr.\n\n${USAGE}`);
+    throw new UserError(`Donnez l'adresse de Specster, comme https://specster.dev.\n\n${USAGE}`);
   }
-  return given.origin;
+  return notedAs(given.origin, { address: args[0] });
 }
 
 // The account Specster at this address says the token is of, its email for one, or null when it refuses the token.
@@ -1216,7 +1227,9 @@ function named(reference, prefix, collection) {
   const byAddress = new RegExp(`^(https?://[^/]+)/projets/([0-9a-f-]{36})/${collection}/([1-9][0-9]*)/?$`, "i").exec(reference ?? "");
   const byNumber = new RegExp(`^${prefix}-([1-9][0-9]*)$`, "i").exec(reference ?? "");
   if (!byAddress && !byNumber) return null;
-  const { url, project } = byAddress ? { url: byAddress[1], project: byAddress[2] } : linkedProject();
+  const { url, project } = byAddress
+    ? { url: notedAs(byAddress[1], { address: reference }), project: byAddress[2] }
+    : linkedProject();
   const number = byAddress ? byAddress[3] : byNumber[1];
   return { name: `${prefix}-${number}`, url, project, path: `/api/projets/${project}/${collection}/${number}` };
 }
@@ -1256,6 +1269,7 @@ function linkedProject() {
   if (!link) {
     throw new UserError("Ce dossier n'est relié à aucun projet : lancez d'abord specster init <adresse du projet>.");
   }
+  notedAs(link.url, { project: link.project });
   return link;
 }
 
@@ -1422,7 +1436,9 @@ async function api(url, apiPath, options = {}, sent = commandToken(url)) {
 // Specster's answer, read as JSON unless asked for as text or as bytes, to a request sent with the token, if one is
 // given. Its errors come with a message for the User, in French, but for a 404 when `ifNotFound` is given, which it
 // answers instead: a path a Specster older than the CLI doesn't serve; and for a 401, the token refused, when
-// `ifRefused` is.
+// `ifRefused` is. It follows no redirection, so that nothing, the token least of all, ever goes to an address the
+// command didn't name: one to another origin is Specster moved there, which the command stops on, saying what to do;
+// one to the same origin, an answer the CLI doesn't expect.
 async function request(url, apiPath, options = {}) {
   const { method = "GET", body, contentType, as = "json", token, ifNotFound, ifRefused } = options;
   const headers = {
@@ -1431,9 +1447,15 @@ async function request(url, apiPath, options = {}) {
   };
   let response;
   try {
-    response = await fetch(url + apiPath, { method, headers, body });
+    response = await fetch(url + apiPath, { method, headers, body, redirect: "manual" });
   } catch (error) {
     throw new UserError(`Specster ne répond pas à ${url} : ${error.cause?.message ?? error.message}`);
+  }
+  if (response.status >= 300 && response.status < 400) {
+    await response.body?.cancel();
+    const movedTo = otherOrigin(url, url + apiPath, response.headers.get("location"));
+    if (movedTo) throw new UserError(movedMessage(url, movedTo));
+    throw new UserError(`Specster a répondu ${response.status}.`);
   }
   if (!response.ok) {
     if (response.status === 404 && ifNotFound !== undefined) return ifNotFound;
@@ -1449,4 +1471,41 @@ async function request(url, apiPath, options = {}) {
   }
   if (as === "bytes") return Buffer.from(await response.arrayBuffer());
   return as === "text" ? response.text() : response.json();
+}
+
+// The origin a redirection's Location leads to, read against the address requested, when it is one of the web other
+// than that of Specster at `url`. Null without a Location, or with one that leads to no such origin.
+function otherOrigin(url, requested, location) {
+  if (location === null || !URL.canParse(location, requested)) return null;
+  const to = new URL(location, requested);
+  const web = to.protocol === "https:" || to.protocol === "http:";
+  return web && to.origin !== new URL(url).origin ? to.origin : null;
+}
+
+// What a command says when Specster, at the address it calls, has moved to another origin: the old origin and the new,
+// then, as the command named Specster, how to link the folder again to its Project there, then connect the CLI there,
+// or the address given, at the new origin. It changes neither the folder's link nor the tokens: the old one, stored
+// under the old origin, stays there, and Specster takes it until it is revoked.
+function movedMessage(url, to) {
+  const moved = `Specster a changé d'adresse : ${new URL(url).origin} → ${to}.`;
+  const namedBy = NAMED_BY.get(url) ?? { address: url };
+  if ("project" in namedBy) {
+    return `${moved} Reliez de nouveau ce dossier avec specster init ${to}/projets/${namedBy.project}, puis reconnectez la CLI avec specster login.`;
+  }
+  return `${moved} Utilisez la nouvelle adresse : ${atOrigin(namedBy.address, to)}.`;
+}
+
+// The address at another origin, its path, its query and its fragment kept: <old origin>/projets/…/releases/5 at
+// <new origin> is <new origin>/projets/…/releases/5, and <old origin> is <new origin>, without the « / » of a path
+// empty.
+function atOrigin(address, origin) {
+  const { pathname, search, hash } = new URL(address);
+  return `${origin}${pathname === "/" ? "" : pathname}${search}${hash}`;
+}
+
+// Notes, in NAMED_BY, how the command named the address of Specster it calls, for what it says should Specster have
+// moved, and gives that address back.
+function notedAs(url, namedBy) {
+  NAMED_BY.set(url, namedBy);
+  return url;
 }

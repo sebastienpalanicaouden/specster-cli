@@ -1,11 +1,11 @@
 {
   "name": "specster",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Keep a feature's design context in Specster: save a grilling as a Release's Interview, write its meta-spec as a Spec Version, load both back in another session, or load only the need before a new grilling.",
   "author": {
     "name": "Sébastien Palanicaouden"
   },
-  "homepage": "https://specster.fr",
+  "homepage": "https://specster.dev",
   "repository": "https://github.com/sebastienpalanicaouden/specster-cli",
   "license": "MIT",
   "keywords": ["specster", "spec", "release", "user-story", "grilling"],
