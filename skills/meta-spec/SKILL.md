@@ -9,7 +9,7 @@ A **meta-spec** is a functional spec holding a mockup of each screen it changes:
 Two things call for the meta-spec's next version, changed only where they reach:
 
 - A sentence after the Release is a **change request**.
-- A **group change** is what `specster load` prints last, while the group differs from what the Current Spec Version covers, such as « Le groupe a changé depuis v1 : US-8 ajoutée, US-5 retirée. Ajoutez une version de spec pour qu'elle couvre le groupe actuel. ».
+- A **group change** is what `specster load` prints last, while the group differs from what the Current Spec Version covers, such as « Le groupe a changé depuis v1 : US-8 ajoutée, US-5 retirée. Ajoutez une meta-spec pour qu'elle couvre le groupe actuel. ».
 
 Either gives a version in the format of [`FORMAT.md`](FORMAT.md), even from a Current Spec Version written in an older one: putting it in this format changes its layout, and its content still changes only where they reach. The Spec Versions already sent stay as they are.
 
