@@ -2,13 +2,13 @@
 // Specster from the command line, for a terminal or an agent: connects to Specster through the browser and keeps the
 // Personal Token it receives, says whose account it is connected with, revokes and erases that token, links a folder to
 // a Project, and writes the agent's rules on its meta-specs and on its Sheets in the folder's CLAUDE.md, then lists its
-// User Stories, creates them and changes their sentences, lists and creates its Releases, changes their groups and
-// Tags, adds to their Interviews and Spec Versions, writes their Notes, archives them and reads them, whole or as a
-// Brief, writes a User Story's Notes, gives it its Labels and archives it, lists and writes the Project's Tasks, marks
-// them done or back to do and links them to its User Stories, and lists, reads, creates and changes the Project's
-// Sheets, gives them their Labels and links them to its Tasks and to its User Stories, through Specster's API, with
-// that token, or the one SPECSTER_TOKEN gives. It also says its version, without Specster. It follows no redirection:
-// should Specster have moved to another address, it says how to reach it there, and sends it nothing.
+// User Stories, creates them and changes their sentences, reads its Roadmap, lists and creates its Releases, changes
+// their groups and Tags, adds to their Interviews and Spec Versions, writes their Notes, archives them and reads them,
+// whole or as a Brief, writes a User Story's Notes, gives it its Labels and archives it, lists and writes the Project's
+// Tasks, marks them done or back to do and links them to its User Stories, and lists, reads, creates and changes the
+// Project's Sheets, gives them their Labels and links them to its Tasks and to its User Stories, through Specster's
+// API, with that token, or the one SPECSTER_TOKEN gives. It also says its version, without Specster. It follows no
+// redirection: should Specster have moved to another address, it says how to reach it there, and sends it nothing.
 
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -48,6 +48,8 @@ const USAGE = `Usage :
   specster us list                    affiche les User Stories du projet, archivées comprises, avec leur phrase
   specster us create                  crée une User Story dans le projet, avec l'entrée standard pour phrase
   specster us edit <US-n>             remplace la phrase de la User Story par l'entrée standard
+  specster roadmap                    affiche les Releases de la roadmap du projet dans leur ordre, chacune avec son
+                                      étape et ses User Stories, sans les Releases livrées
   specster release list               affiche les Releases du projet, la plus récente d'abord
   specster release create "<titre>" [US-n…]
                                       crée une Release dans le projet, et y ajoute les User Stories
@@ -198,6 +200,7 @@ const COMMANDS = {
   "us list": listUserStories,
   "us create": createUserStory,
   "us edit": editUserStory,
+  roadmap,
   "release list": listReleases,
   "release create": createRelease,
   "release add": addToRelease,
@@ -498,14 +501,43 @@ async function listReleases() {
   console.log(
     releases
       .map(({ number, title, tag, archivedAt, userStories, labels }) => {
-        const group = userStories.map((userStory) => `US-${userStory}`).join(", ") || "aucune User Story";
         const archived = archivedAt ? ["archivée"] : [];
         const tagged = tag ? [`tag ${tag}`] : [];
         const labelled = labels.length > 0 ? [labels.join(", ")] : [];
-        return [`R-${number}`, title, ...archived, ...tagged, group, ...labelled].join(" · ");
+        return [`R-${number}`, title, ...archived, ...tagged, groupList(userStories), ...labelled].join(" · ");
       })
       .join("\n"),
   );
+}
+
+// The linked Project's Roadmap, its Releases in progress in the order the User will build them, one line each, such as
+// « 1 · R-12 · Réservations en ligne · meta-spec v2 figée · US-12, US-14 »: its rank, its number, its title, its stage
+// in the words of its badge on Specster's « Roadmap » page, which Specster writes, « brief » where that page shows none,
+// and its User Stories. Neither its delivered Releases nor those out of it. Without any, its own message. It only reads:
+// no command puts a Release in the Roadmap, takes one out, moves, freezes or unfreezes one, which the User does on
+// Specster's pages. Against a Specster older than the Roadmap, which doesn't serve its path, it says Specster is older
+// than the CLI, as any command newer than Specster does.
+async function roadmap(args) {
+  if (args.length > 0) throw new UserError(USAGE);
+  const { url, project } = linkedProject();
+  const { releases } = await api(url, `/api/projets/${project}/roadmap`);
+  if (releases.length === 0) {
+    console.log("La roadmap de ce projet est vide.");
+    return;
+  }
+  console.log(
+    releases
+      .map(({ rank, number, title, stage, userStories }) =>
+        [rank, `R-${number}`, title, stage, groupList(userStories)].join(" · "),
+      )
+      .join("\n"),
+  );
+}
+
+// A Release's User Stories, by their numbers, as `release list` and `roadmap` write them in its line: « US-12, US-14 »,
+// or « aucune User Story » for an empty one.
+function groupList(numbers) {
+  return numbers.map((number) => `US-${number}`).join(", ") || "aucune User Story";
 }
 
 // Creates a Release in the linked Project, then adds the User Stories named, in a second request: when they are refused,

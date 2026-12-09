@@ -1,6 +1,6 @@
 # specster-cli
 
-[Specster](https://specster.dev) from the command line, for a terminal or an agent such as Claude Code: connect it to Specster through your browser, link a folder to a Project, list its User Stories, create them and change their sentences, group them in Releases, read and add to a Release's Interview and Spec Versions, give it a Tag, write the Notes of a Release or a User Story, give them their Labels and archive them, and note the Project's Tasks, mark them done and link them to its User Stories, and list, read, create and change its Sheets, give them their Labels and link them to its Tasks and to its User Stories, those of a Release's User Stories named when it is loaded and given with their HTML in its Brief. A single file with no dependencies, for Node.js 20 or later.
+[Specster](https://specster.dev) from the command line, for a terminal or an agent such as Claude Code: connect it to Specster through your browser, link a folder to a Project, list its User Stories, create them and change their sentences, group them in Releases, read its Roadmap, read and add to a Release's Interview and Spec Versions, give it a Tag, write the Notes of a Release or a User Story, give them their Labels and archive them, and note the Project's Tasks, mark them done and link them to its User Stories, and list, read, create and change its Sheets, give them their Labels and link them to its Tasks and to its User Stories, those of a Release's User Stories named when it is loaded and given with their HTML in its Brief. A single file with no dependencies, for Node.js 20 or later.
 
 ## Run it
 
@@ -106,6 +106,7 @@ specster init <project URL>                # links this folder to the Project, i
 specster us list                           # prints all the Project's User Stories, archived ones included, by number
 specster us create                         # creates a User Story in the Project, with the standard input as its sentence
 specster us edit US-n                      # replaces the User Story's sentence with the standard input
+specster roadmap                           # prints the Project's Roadmap, its Releases in its order, each with its stage and its User Stories
 specster release list                      # prints the Project's Releases, the most recent first
 specster release create "<title>" [US-n…]  # creates a Release in the Project, and adds the User Stories to it
 specster release add R-n US-n…             # adds User Stories to the Release
@@ -170,6 +171,18 @@ afin de ne pas la recopier à la main.
 ```
 
 Without any, it prints « Ce projet n'a pas encore de User Story. ». It takes no argument: given one, whatever it is, it prints the usage. Against a Specster older than the CLI, which serves only the creation of a User Story there, it prints « Specster, à https://specster.dev, ne connaît pas encore cette commande : il est plus ancien que la CLI. », as any command newer than Specster does.
+
+`roadmap`, in a linked folder, prints the Project's Roadmap: the Releases in progress you put on its « Roadmap » page, in the order you will build them, one line each, its rank, its number, its title, its stage and its User Stories:
+
+```
+1 · R-12 · Réservations en ligne · meta-spec v2 figée · US-12, US-14
+2 · R-13 · Paiement · meta-spec v1 figée · changée depuis · US-15
+3 · R-14 · Avis · meta-spec v1 · US-16
+4 · R-15 · Recherche · grillée · US-17
+5 · R-16 · Export · brief · aucune User Story
+```
+
+The stage is written by Specster in the words of the Release's badge on that page: « meta-spec v2 figée » once you froze it on its v2, followed by « · changée depuis » once it no longer is what you froze, « meta-spec v1 » with a meta-spec, its Current Spec Version, « grillée » with an Interview alone, and « brief » where the page shows no badge, so that an agent doesn't read a stage from a blank. A Release without a User Story has « aucune User Story », as in `release list`. Neither a Release out of the Roadmap nor an archived one is there, the delivered ones included, which the page lists apart under « Livrées »; an empty Roadmap prints « La roadmap de ce projet est vide. ». It takes no argument: given one, it prints the usage. It only reads the Roadmap: no command puts a Release in it, takes one out, moves, freezes or unfreezes one, which you do on Specster's pages. Against a Specster older than the Roadmap, it says Specster is older than the CLI.
 
 `release list` prints a line per Release, in progress or archived, skipping what it lacks, such as « R-3 · Écrire et publier · archivée · tag v1.2.0 · US-2, US-3, US-5 · merged », with « aucune User Story » for an empty one. `release create` sends two requests: when the User Stories are refused, the Release stays, already announced, and the command exits with 1. `release add` and `release remove` change all the User Stories named or none, and print a line for each, then the warning when the group now differs from what the Current Spec Version covers: « Le groupe a changé depuis v1 : US-8 ajoutée, US-5 retirée. Ajoutez une meta-spec pour qu'elle couvre le groupe actuel. ». A User Story is in one Release at most, and leaves it before entering another. `release tag` takes its text as one argument, between quotes when it has spaces, and `""` takes the Tag off. `release add`, `release remove`, `release tag`, `release archive` and `release unarchive` may run again without risk: nothing changes the second time.
 
