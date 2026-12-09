@@ -91,13 +91,13 @@ const USAGE = `Usage :
                                       relie la fiche aux tâches et aux User Stories
   specster sheet unlink <F-n> <T-n|US-n>…
                                       délie la fiche des tâches et des User Stories
-  specster load <R-n> [vN]            affiche la Release, ses User Stories avec leurs notes et leurs tâches,
-                                      les fiches reliées sans leur HTML, son interview et une version de spec,
-                                      la version courante si vN n'est pas donnée
+  specster load <R-n> [vN]            affiche la Release, si elle est figée, ses User Stories avec leurs notes et
+                                      leurs tâches, les fiches reliées sans leur HTML, sa base, son interview et
+                                      une version de spec, la version courante si vN n'est pas donnée
   specster load <US-n> [vN]           affiche la Release de la User Story, ou, sans Release, sa phrase, ses notes
                                       et ses tâches
   specster brief <R-n>                affiche la Release, ses User Stories avec leurs notes et leurs tâches,
-                                      les fiches reliées avec leur HTML, et ses notes
+                                      les fiches reliées avec leur HTML, et ses notes, puis sa base
 
 Une User Story se désigne par US-n dans un dossier relié, ou par son adresse.
 Une Release se désigne par R-n dans un dossier relié, ou par son adresse.
@@ -534,8 +534,8 @@ async function roadmap(args) {
   );
 }
 
-// A Release's User Stories, by their numbers, as `release list` and `roadmap` write them in its line: « US-12, US-14 »,
-// or « aucune User Story » for an empty one.
+// A Release's User Stories, by their numbers, as `release list` and `roadmap` write them in its line, and `load` and
+// `brief` in its line of a Base: « US-12, US-14 », or « aucune User Story » for an empty one.
 function groupList(numbers) {
   return numbers.map((number) => `US-${number}`).join(", ") || "aucune User Story";
 }
@@ -1061,12 +1061,27 @@ function askedVersion(version) {
   return Number(asked);
 }
 
-// The Release as `load` prints it, with the Spec Version asked for, or the Current Spec Version, then the warning, if the
-// group differs from what the Current Spec Version covers. The Notes it shows are those of its User Stories: its own are
-// for note list.
+// The Release as `load` prints it, with its state under its title, then the Spec Version asked for, or the Current Spec
+// Version, after its Base, then the warning, if the group differs from what the Current Spec Version covers. The Notes
+// it shows are those of its User Stories: its own are for note list. It refuses nothing for its state: it serves the
+// grilling and the meta-spec too.
 async function loadedRelease(release, asked) {
-  const { number, title, tag, archivedAt, labels, userStories, tasks, sheets, currentSpecVersion, specVersions, groupChange } =
-    await api(release.url, release.path);
+  const {
+    number,
+    title,
+    tag,
+    archivedAt,
+    labels,
+    userStories,
+    tasks,
+    sheets,
+    currentSpecVersion,
+    specVersions,
+    groupChange,
+    freezeState,
+    undeliveredBase,
+    base,
+  } = await api(release.url, release.path);
   const shown = asked ?? currentSpecVersion;
   const covered = specVersions.find((specVersion) => specVersion.number === shown)?.covers;
   if (shown !== null && !covered) throw new UserError(`${release.name} n'a pas de v${shown}.`);
@@ -1086,11 +1101,13 @@ async function loadedRelease(release, asked) {
         ];
   return [
     ...releaseHeading({ number, title, archivedAt }),
+    ...stateBlock(freezeState, undeliveredBase),
     `Tag : ${tag ?? "aucun"}`,
     ...labelsLine(labels),
     ...userStoriesSection(userStories),
     ...linkedTasksSection(tasks, { ofRelease: true }),
     ...linkedSheetsSection(sheets, { html: false }),
+    ...baseSection(base),
     "## Interview",
     ...interview,
     ...specVersion,
@@ -1119,12 +1136,13 @@ async function loadedUserStory(userStory, asked) {
 }
 
 // The Brief: what the Release says of its need, for an agent to read alone before a grilling, with the whole HTML of the
-// Sheets linked to its User Stories. Its Interview is read only to count its Entries. Nothing is printed unless all of it
-// can be.
+// Sheets linked to its User Stories, then, last, its Base, which isn't part of the Brief: where a grilling starts from.
+// It says nothing of whether the Release is frozen. Its Interview is read only to count its Entries. Nothing is printed
+// unless all of it can be.
 async function brief([reference, ...others]) {
   // Anything after the Release gets the same refusal, so that no argument is ignored in silence.
   const release = releaseAt(others.length === 0 ? reference : null);
-  const [{ number, title, archivedAt, userStories, tasks, sheets, currentSpecVersion }, { notes }, { entries }] =
+  const [{ number, title, archivedAt, userStories, tasks, sheets, currentSpecVersion, base }, { notes }, { entries }] =
     await Promise.all([
       releaseWithSheetsHtml(release),
       api(release.url, `${release.path}/notes`),
@@ -1139,6 +1157,7 @@ async function brief([reference, ...others]) {
       "## Notes de la Release",
       ...(notes.length > 0 ? notes.map(noteLine) : ["Cette Release n'a pas encore de note."]),
       ...notLoadedLine(entries.length, currentSpecVersion),
+      ...baseSection(base),
     ].join("\n\n"),
   );
 }
@@ -1169,6 +1188,31 @@ function notLoadedLine(entryCount, currentSpecVersion) {
 // How `load` and `brief` start a Release.
 function releaseHeading({ number, title, archivedAt }) {
   return [`# R-${number} · ${title}`, ...archivedLine(archivedAt)];
+}
+
+// What `load` writes under a Release's title, in one block, as Specster writes it: its state, in the words of its pill,
+// « Figée le 8 décembre 2026 à 10:05 : v2, sur R-12 v2 et R-13 v1 », the same followed by « · changée depuis »,
+// « Pas figée », or « Pas figée · hors de la roadmap », then, under it, « Base pas encore livrée : R-12 » when a Release
+// of its frozen Base isn't delivered yet. Nothing for an Archived Release, whose state is null, nor against a Specster
+// older than the Roadmap, whose answer has none.
+function stateBlock(freezeState, undeliveredBase) {
+  if (!freezeState) return [];
+  return [[freezeState, ...(undeliveredBase ? [undeliveredBase] : [])].join("\n")];
+}
+
+// The Base of a Release, as `load` prints it before its Interview and `brief` last: its rank, « Roadmap n° 3 » or
+// « Hors de la roadmap », then, on the lines that follow, a line for each Release above it that has a meta-spec,
+// « R-12 v2 · Réservations en ligne · US-12, US-14 », in the Roadmap's order, or « l'app réelle » without any. Nothing
+// for an Archived Release, whose Base is null, nor against a Specster older than the Roadmap, whose answer has none.
+function baseSection(base) {
+  if (!base) return [];
+  const releases =
+    base.releases.length === 0
+      ? ["l'app réelle"]
+      : base.releases.map(({ number, version, title, userStories }) =>
+          [`R-${number} v${version}`, title, groupList(userStories)].join(" · "),
+        );
+  return ["## Base", [base.rank === null ? "Hors de la roadmap" : `Roadmap n° ${base.rank}`, ...releases].join("\n")];
 }
 
 // The User Stories of a Release, as `load` and `brief` print them.
