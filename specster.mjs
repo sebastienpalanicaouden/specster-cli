@@ -55,7 +55,9 @@ const USAGE = `Usage :
   specster release remove <R-n> <US-n>…
                                       retire des User Stories de la Release, sans les supprimer
   specster release tag <R-n> <texte>  pose le tag de la Release, un texte vide le retire
-  specster release archive <R-n>      archive la Release, avec ses User Stories
+  specster release archive <R-n> [vN]
+                                      archive la Release, avec ses User Stories, livrée de sa version de spec vN,
+                                      ou, sans vN, de celle de son dernier figeage
   specster release unarchive <R-n>    désarchive la Release, avec ses User Stories
   specster interview add <R-n>        ajoute l'entrée standard à l'interview de la Release
   specster spec-version add <R-n>     ajoute l'entrée standard, du HTML, comme version de spec de la Release
@@ -562,12 +564,21 @@ async function tagRelease([reference, text, ...others]) {
   console.log(tag === null ? `Tag de ${release.name} retiré.` : `Tag de ${release.name} : ${tag}.`);
 }
 
-// Archives the Release with its User Stories. A program may ask again: an Archived Release stays as it is.
-async function archiveRelease([reference]) {
+// Archives the Release with its User Stories, delivered of the Spec Version vN, when given, which it must have: one it
+// doesn't is refused, with Specster's message, and nothing is archived. Without one, Specster takes that of its last
+// Freeze, or none, and the CLI says what it said before. A program may ask again: an Archived Release stays as it is,
+// with the version it was delivered of. The version shows in what it prints once Specster says it noted it, which one
+// older than the CLI, that reads no body, doesn't.
+async function archiveRelease([reference, version]) {
   const release = releaseAt(reference);
-  const { changed, userStories } = await api(release.url, `${release.path}/archive`, { method: "PUT" });
+  const given = askedVersion(version);
+  const { changed, userStories, deliveredVersion } = await api(release.url, `${release.path}/archive`, {
+    method: "PUT",
+    ...(given !== null && { body: JSON.stringify({ version: given }), contentType: "application/json" }),
+  });
+  const noted = given !== null && deliveredVersion === given ? ` de sa v${given}` : "";
   console.log(
-    changed ? `${release.name} archivée${withUserStories(userStories)}.` : `${release.name} était déjà archivée.`,
+    changed ? `${release.name} archivée${noted}${withUserStories(userStories)}.` : `${release.name} était déjà archivée.`,
   );
 }
 
@@ -1006,10 +1017,16 @@ function sheetPath(project, number) {
 // its Interview and its Spec Versions. Nothing is printed unless all of it can be.
 async function load([reference, version]) {
   const target = namesRelease(reference) ? releaseAt(reference) : userStoryAt(reference);
-  const asked = version === undefined ? null : /^v?([1-9][0-9]*)$/i.exec(version)?.[1];
-  if (asked === undefined) throw new UserError(`Désignez la version de spec par vN, comme v2.\n\n${USAGE}`);
-  const shown = asked === null ? null : Number(asked);
+  const shown = askedVersion(version);
   console.log(namesRelease(reference) ? await loadedRelease(target, shown) : await loadedUserStory(target, shown));
+}
+
+// The number of the Spec Version a command names, such as v2, or 2, null when it names none.
+function askedVersion(version) {
+  if (version === undefined) return null;
+  const asked = /^v?([1-9][0-9]*)$/i.exec(version)?.[1];
+  if (asked === undefined) throw new UserError(`Désignez la version de spec par vN, comme v2.\n\n${USAGE}`);
+  return Number(asked);
 }
 
 // The Release as `load` prints it, with the Spec Version asked for, or the Current Spec Version, then the warning, if the
