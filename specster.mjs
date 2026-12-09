@@ -4,11 +4,12 @@
 // a Project, and writes the agent's rules on its meta-specs and on its Sheets in the folder's CLAUDE.md, then lists its
 // User Stories, creates them and changes their sentences, reads its Roadmap, lists and creates its Releases, changes
 // their groups and Tags, adds to their Interviews and Spec Versions, writes their Notes, archives them and reads them,
-// whole or as a Brief, writes a User Story's Notes, gives it its Labels and archives it, lists and writes the Project's
-// Tasks, marks them done or back to do and links them to its User Stories, and lists, reads, creates and changes the
-// Project's Sheets, gives them their Labels and links them to its Tasks and to its User Stories, through Specster's
-// API, with that token, or the one SPECSTER_TOKEN gives. It also says its version, without Specster. It follows no
-// redirection: should Specster have moved to another address, it says how to reach it there, and sends it nothing.
+// whole or as a Brief, or their meta-specs alone, writes a User Story's Notes, gives it its Labels and archives it, lists
+// and writes the Project's Tasks, marks them done or back to do and links them to its User Stories, and lists, reads,
+// creates and changes the Project's Sheets, gives them their Labels and links them to its Tasks and to its User Stories,
+// through Specster's API, with that token, or the one SPECSTER_TOKEN gives. It also says its version, without Specster.
+// It follows no redirection: should Specster have moved to another address, it says how to reach it there, and sends it
+// nothing.
 
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -98,6 +99,8 @@ const USAGE = `Usage :
                                       et ses tâches
   specster brief <R-n>                affiche la Release, ses User Stories avec leurs notes et leurs tâches,
                                       les fiches reliées avec leur HTML, et ses notes, puis sa base
+  specster spec <R-n> [vN]            affiche une meta-spec seule de la Release, les phrases des User Stories
+                                      qu'elle couvre puis son HTML, la version courante si vN n'est pas donnée
 
 Une User Story se désigne par US-n dans un dossier relié, ou par son adresse.
 Une Release se désigne par R-n dans un dossier relié, ou par son adresse.
@@ -234,6 +237,7 @@ const COMMANDS = {
   "sheet unlink": unlinkSheet,
   load,
   brief,
+  spec,
 };
 
 try {
@@ -1159,6 +1163,37 @@ async function brief([reference, ...others]) {
       ...notLoadedLine(entries.length, currentSpecVersion),
       ...baseSection(base),
     ].join("\n\n"),
+  );
+}
+
+// A meta-spec alone, for an agent to load that of a Release of its Base without its Interview: the Release's Spec
+// Version vN, or its Current Spec Version, under « # R-12 · Réservations en ligne · meta-spec v2 », then, under « ## User
+// Stories couvertes », on lines that follow each other, the sentence of each User Story that version covers, in the
+// order of their numbers, « US-12 · En tant que … », then its HTML, as `load` prints it, byte for byte. Each sentence is
+// read in the Project by the User Story's own route, so that one taken out of the Release since keeps its sentence, and
+// one deleted since, which that route no longer finds, reads « US-12 · supprimée depuis ». Neither its Interview, nor
+// Notes, Tasks, Sheets, Labels or Tag. It only reads, and prints nothing unless all of it can be.
+async function spec([reference, version, ...others]) {
+  // Anything after the version gets the usage, so that no argument is ignored in silence.
+  if (others.length > 0) throw new UserError(USAGE);
+  const release = releaseAt(reference);
+  const asked = askedVersion(version);
+  const { number, title, currentSpecVersion, specVersions } = await api(release.url, release.path);
+  if (currentSpecVersion === null) throw new UserError(`${release.name} n'a pas encore de meta-spec.`);
+  const shown = asked ?? currentSpecVersion;
+  const covered = specVersions.find((specVersion) => specVersion.number === shown)?.covers;
+  if (!covered) throw new UserError(`${release.name} n'a pas de v${shown}.`);
+  const userStoriesPath = `/api/projets/${release.project}/us`;
+  // Each User Story's answer, by the order of `covered`, null for one deleted since.
+  const [answers, html] = await Promise.all([
+    Promise.all(covered.map((number) => api(release.url, `${userStoriesPath}/${number}`, { ifNotFound: null }))),
+    api(release.url, `${release.path}/v/${shown}`, { as: "text" }),
+  ]);
+  const sentences = covered.map((number, index) => `US-${number} · ${answers[index]?.sentence ?? "supprimée depuis"}`);
+  console.log(
+    [`# R-${number} · ${title} · meta-spec v${shown}`, "## User Stories couvertes", sentences.join("\n"), html].join(
+      "\n\n",
+    ),
   );
 }
 
