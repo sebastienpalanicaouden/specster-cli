@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Specster from the command line, for a terminal or an agent: connects to Specster through the browser and keeps the
 // Personal Token it receives, says whose account it is connected with, revokes and erases that token, links a folder to
-// a Project, and writes the agent's rules on its meta-specs and on its Sheets in the folder's CLAUDE.md, then lists its
+// a Project, and writes the agent's rules on its meta-specs and on its Sheets in the folder's CLAUDE.md, or replaces
+// them where they differ from its own, as the commands that read a Release or the Roadmap warn, then lists its
 // User Stories, creates them and changes their sentences, reads its Roadmap, lists and creates its Releases, changes
 // their groups and Tags, adds to their Interviews and Spec Versions, writes their Notes, archives them and reads them,
 // whole or as a Brief, or their meta-specs alone, writes a User Story's Notes, gives it its Labels and archives it, lists
@@ -45,7 +46,9 @@ const USAGE = `Usage :
   specster status [adresse]           dit avec quel compte, sur quelle adresse et avec quel jeton la CLI est connectée
   specster logout [adresse]           révoque le jeton rangé, puis l'efface de cette machine
   specster init <adresse du projet>   relie ce dossier au projet, et écrit les sections « Meta-specs » et « Fiches »
-                                      de son CLAUDE.md
+                                      de son CLAUDE.md, ou remplace celles qui diffèrent de celles de cette CLI
+  specster init                       garde le projet du dossier relié, et écrit ou remplace de même ces sections
+                                      dans le CLAUDE.md du dossier relié
   specster us list                    affiche les User Stories du projet, archivées comprises, avec leur phrase
   specster us create                  crée une User Story dans le projet, avec l'entrée standard pour phrase
   specster us edit <US-n>             remplace la phrase de la User Story par l'entrée standard
@@ -115,14 +118,17 @@ const DATE_FORMAT = new Intl.DateTimeFormat("fr-FR", { dateStyle: "long", timeSt
 // As the « Tâches » page shows a Task's dates, without the time, such as « 9 novembre 2026 », in Paris time.
 const DAY_FORMAT = new Intl.DateTimeFormat("fr-FR", { dateStyle: "long", timeZone: "Europe/Paris" });
 
-// The agent's instructions, in the folder `init` links, and the two sections it writes there. A CLAUDE.md that already
-// has a section under one of these headings keeps it, whatever it says.
+// The agent's instructions, in the folder `init` links, and the two sections it writes there. A section under one of
+// these headings that differs from this CLI's is this CLI's rules as an older one wrote them, or changed by hand: `init`
+// replaces it whole, and a project's own rules live outside these two sections.
 const INSTRUCTIONS_FILE = "CLAUDE.md";
+
+// The heading that ends a section of the instructions: the next one of its level, 3, or above.
+const NEXT_HEADING = /^#{1,3}[ \t]/m;
 
 // How specs and tickets cite a meta-spec, how an agent loads it, connects the CLI by `specster login` when it isn't,
 // links the folder again by `specster init` when Specster moved, creates User Stories in the words of those already
-// there, notes Tasks, archives a Release once delivered and gives it its Tag: word for word what the README gives to
-// paste by hand.
+// there, notes Tasks, archives a Release once delivered and gives it its Tag.
 const META_SPECS_HEADING = /^### Meta-specs[ \t]*$/m;
 const META_SPECS_SECTION = [
   "### Meta-specs",
@@ -162,6 +168,18 @@ const SHEETS_SECTION = [
   "- Give a Sheet a Label, or take one from it, only when the User asks: `specster label add F-n <label>`, `specster label remove F-n <label>`.",
   "- Marking a Sheet as a Favorite, archiving it, unarchiving it and deleting it are the User's, on its page: when asked for one, say so.",
 ].join("\n");
+
+// The sections `init` writes, in this order, each with the name it says and the heading of the section it goes right
+// after when it is missing: none for « Meta-specs », which then goes at the end of the file.
+const INSTRUCTION_SECTIONS = [
+  { name: "Meta-specs", heading: META_SPECS_HEADING, text: META_SPECS_SECTION, after: null },
+  { name: "Fiches", heading: SHEETS_HEADING, text: SHEETS_SECTION, after: META_SPECS_HEADING },
+];
+
+// What `load`, `brief`, `roadmap` and `spec` write first, on the standard error, when the « Meta-specs » section of the
+// linked folder's CLAUDE.md differs from this CLI's, for the agent to run `init`.
+const OUTDATED_INSTRUCTIONS =
+  "La section « Meta-specs » de CLAUDE.md est plus ancienne que cette CLI : lancez specster init.";
 
 // How a Sheet's HTML is sent, kept byte for byte.
 const HTML = "text/html; charset=utf-8";
@@ -405,41 +423,79 @@ async function approvedToken(address, { deviceCode, expiresIn, interval }) {
   }
 }
 
-// Writes the folder's link to the Project whose address the User copied from their browser, and the « Meta-specs » and
-// « Fiches » sections of its CLAUDE.md, each unless it is already there.
+// Writes the folder's link to the Project whose address the User copied from their browser, or, given none in a linked
+// folder, keeps the link it has, as an agent does on the warning that its CLAUDE.md is older than the CLI; then writes
+// the « Meta-specs » and « Fiches » sections of the CLAUDE.md beside that link, and says what it did to each. Without
+// an address outside a linked folder, it is refused, as an address that names no Project is.
 async function init([address]) {
-  const match = /^(https?:\/\/[^/]+)\/projets\/([0-9a-f-]{36})(?:\/|$)/i.exec(address ?? "");
-  if (!match) throw new UserError(`Donnez l'adresse du projet, copiée dans le navigateur.\n\n${USAGE}`);
-  const [, url, project] = match;
-  writeFileSync(CONFIG_FILE, `${JSON.stringify({ url, project }, null, 2)}\n`);
-  console.log(`Ce dossier est relié au projet ${project} de ${url}.`);
-  for (const name of writeInstructionSections()) {
-    console.log(`La section « ${name} » est ajoutée à ${INSTRUCTIONS_FILE}.`);
-  }
+  const link = address === undefined ? folderLink() : linkThisFolder(address);
+  if (!link) throw new UserError(`Donnez l'adresse du projet, copiée dans le navigateur.\n\n${USAGE}`);
+  console.log(`Ce dossier est relié au projet ${link.project} de ${link.url}.`);
+  for (const line of writeInstructionSections(path.join(link.folder, INSTRUCTIONS_FILE))) console.log(line);
 }
 
-// Adds to the folder's CLAUDE.md, created if missing, each of the two sections whose heading it lacks: « Meta-specs » at
-// its end, as a User pasting it would, then « Fiches » right after the « Meta-specs » section, that is before the next
-// heading of that level or above, or at the end without one. The rest of the file stays byte for byte, and so does all
-// of it when it has both headings. Gives the names of the sections it wrote.
-function writeInstructionSections() {
-  const before = existsSync(INSTRUCTIONS_FILE) ? readFileSync(INSTRUCTIONS_FILE, "utf8") : "";
+// Links the current folder to the Project at this address, writing its .specster.json in place of any it had, and gives
+// that link. Writes nothing, and gives null, for an address that names no Project.
+function linkThisFolder(address) {
+  const match = /^(https?:\/\/[^/]+)\/projets\/([0-9a-f-]{36})(?:\/|$)/i.exec(address);
+  if (!match) return null;
+  const [, url, project] = match;
+  writeFileSync(CONFIG_FILE, `${JSON.stringify({ url, project }, null, 2)}\n`);
+  return { url, project, folder: process.cwd() };
+}
+
+// Writes in this CLAUDE.md, created if missing, each of the two sections as this CLI has it, and gives a line for each
+// one it wrote. A section whose heading the file lacks is added: « Meta-specs » at its end, as a User pasting it would,
+// then « Fiches » right after the « Meta-specs » section, that is before the next heading of that level or above, or
+// at the end without one. A section that differs from this CLI's is replaced, from its heading to the next heading of
+// its level or above, or to the end of the file, without the blank lines that part it from what follows, which stay,
+// whatever a project added to it by hand. A section the same as this CLI's is left as it is. The rest of the file stays
+// byte for byte, and the file isn't written at all when nothing changes in it.
+function writeInstructionSections(file) {
+  const before = existsSync(file) ? readFileSync(file, "utf8") : "";
   let instructions = before;
   const written = [];
-  if (!META_SPECS_HEADING.test(instructions)) {
-    instructions = withSection(instructions, instructions.length, META_SPECS_SECTION);
-    written.push("Meta-specs");
+  for (const { name, heading, text, after } of INSTRUCTION_SECTIONS) {
+    const section = sectionIn(instructions, heading);
+    if (section === null) {
+      const at = after === null ? instructions.length : sectionIn(instructions, after).until;
+      instructions = withSection(instructions, at, text);
+      written.push(`La section « ${name} » est ajoutée à ${INSTRUCTIONS_FILE}.`);
+    } else if (section.text !== text) {
+      instructions = `${instructions.slice(0, section.start)}${text}${instructions.slice(section.end)}`;
+      written.push(`La section « ${name} » de ${INSTRUCTIONS_FILE} est remplacée par celle de cette CLI.`);
+    }
   }
-  if (!SHEETS_HEADING.test(instructions)) {
-    const metaSpecs = META_SPECS_HEADING.exec(instructions);
-    const afterHeading = metaSpecs.index + metaSpecs[0].length;
-    const nextHeading = instructions.slice(afterHeading).search(/^#{1,3} /m);
-    const at = nextHeading === -1 ? instructions.length : afterHeading + nextHeading;
-    instructions = withSection(instructions, at, SHEETS_SECTION);
-    written.push("Fiches");
-  }
-  if (instructions !== before) writeFileSync(INSTRUCTIONS_FILE, instructions);
+  if (instructions !== before) writeFileSync(file, instructions);
   return written;
+}
+
+// Where the section under this heading lies in the instructions, which `init` and the warning of an outdated section
+// compare with this CLI's: from its heading, `start`, to the next heading of its level or above, or to the end, `until`;
+// `end` where it ends without the blank lines that part it from what follows, and `text` what lies between, without
+// the carriage returns of a file written with CRLF line endings. Null when the instructions lack that heading.
+function sectionIn(instructions, heading) {
+  const found = heading.exec(instructions);
+  if (!found) return null;
+  const afterHeading = found.index + found[0].length;
+  const nextHeading = instructions.slice(afterHeading).search(NEXT_HEADING);
+  const until = nextHeading === -1 ? instructions.length : afterHeading + nextHeading;
+  const lines = instructions.slice(found.index, until).split("\n");
+  while (/^[ \t\r]*$/.test(lines.at(-1))) lines.pop();
+  const end = found.index + lines.join("\n").length;
+  return { start: found.index, end, until, text: lines.map((line) => line.replace(/\r$/, "")).join("\n") };
+}
+
+// Writes on the standard error, before anything the command prints, that the « Meta-specs » section of the CLAUDE.md
+// beside the folder's link to a Project differs from this CLI's, as `init` compares it: an agent then runs `init`. It
+// refuses nothing. Nothing is compared without that file, or without that section in it, nor for a command given an
+// address, which no folder's link names.
+function warnOfOutdatedInstructions(linkedFolder) {
+  if (linkedFolder === undefined) return;
+  const file = path.join(linkedFolder, INSTRUCTIONS_FILE);
+  if (!existsSync(file)) return;
+  const section = sectionIn(readFileSync(file, "utf8"), META_SPECS_HEADING);
+  if (section !== null && section.text !== META_SPECS_SECTION) console.error(OUTDATED_INSTRUCTIONS);
 }
 
 // The instructions with the section put in at this place, a blank line parting it from what comes before it, and from
@@ -520,10 +576,11 @@ async function listReleases() {
 // and its User Stories. Neither its delivered Releases nor those out of it. Without any, its own message. It only reads:
 // no command puts a Release in the Roadmap, takes one out, moves, freezes or unfreezes one, which the User does on
 // Specster's pages. Against a Specster older than the Roadmap, which doesn't serve its path, it says Specster is older
-// than the CLI, as any command newer than Specster does.
+// than the CLI, as any command newer than Specster does. It first warns of a CLAUDE.md older than the CLI.
 async function roadmap(args) {
   if (args.length > 0) throw new UserError(USAGE);
-  const { url, project } = linkedProject();
+  const { url, project, folder } = linkedProject();
+  warnOfOutdatedInstructions(folder);
   const { releases } = await api(url, `/api/projets/${project}/roadmap`);
   if (releases.length === 0) {
     console.log("La roadmap de ce projet est vide.");
@@ -1050,10 +1107,12 @@ function sheetPath(project, number) {
 }
 
 // What an agent reads before working on the Release or the User Story. A User Story in a Release leads to it, as it holds
-// its Interview and its Spec Versions. Nothing is printed unless all of it can be.
+// its Interview and its Spec Versions. Nothing is printed unless all of it can be, but the warning of a CLAUDE.md older
+// than the CLI, first.
 async function load([reference, version]) {
   const target = namesRelease(reference) ? releaseAt(reference) : userStoryAt(reference);
   const shown = askedVersion(version);
+  warnOfOutdatedInstructions(target.linkedFolder);
   console.log(namesRelease(reference) ? await loadedRelease(target, shown) : await loadedUserStory(target, shown));
 }
 
@@ -1142,10 +1201,11 @@ async function loadedUserStory(userStory, asked) {
 // The Brief: what the Release says of its need, for an agent to read alone before a grilling, with the whole HTML of the
 // Sheets linked to its User Stories, then, last, its Base, which isn't part of the Brief: where a grilling starts from.
 // It says nothing of whether the Release is frozen. Its Interview is read only to count its Entries. Nothing is printed
-// unless all of it can be.
+// unless all of it can be, but the warning of a CLAUDE.md older than the CLI, first.
 async function brief([reference, ...others]) {
   // Anything after the Release gets the same refusal, so that no argument is ignored in silence.
   const release = releaseAt(others.length === 0 ? reference : null);
+  warnOfOutdatedInstructions(release.linkedFolder);
   const [{ number, title, archivedAt, userStories, tasks, sheets, currentSpecVersion, base }, { notes }, { entries }] =
     await Promise.all([
       releaseWithSheetsHtml(release),
@@ -1172,12 +1232,14 @@ async function brief([reference, ...others]) {
 // order of their numbers, « US-12 · En tant que … », then its HTML, as `load` prints it, byte for byte. Each sentence is
 // read in the Project by the User Story's own route, so that one taken out of the Release since keeps its sentence, and
 // one deleted since, which that route no longer finds, reads « US-12 · supprimée depuis ». Neither its Interview, nor
-// Notes, Tasks, Sheets, Labels or Tag. It only reads, and prints nothing unless all of it can be.
+// Notes, Tasks, Sheets, Labels or Tag. It only reads, and prints nothing unless all of it can be, but the warning of a
+// CLAUDE.md older than the CLI, first.
 async function spec([reference, version, ...others]) {
   // Anything after the version gets the usage, so that no argument is ignored in silence.
   if (others.length > 0) throw new UserError(USAGE);
   const release = releaseAt(reference);
   const asked = askedVersion(version);
+  warnOfOutdatedInstructions(release.linkedFolder);
   const { number, title, currentSpecVersion, specVersions } = await api(release.url, release.path);
   if (currentSpecVersion === null) throw new UserError(`${release.name} n'a pas encore de meta-spec.`);
   const shown = asked ?? currentSpecVersion;
@@ -1350,16 +1412,18 @@ function namedUserStory(reference) {
 }
 
 // Where the API keeps what the reference names, by its address, or by its number in a linked folder, such as R-3 with the
-// prefix R, and in which Project. Null when the reference is malformed.
+// prefix R, and in which Project; when named by its number, also the folder that holds the link. Null when the reference
+// is malformed.
 function named(reference, prefix, collection) {
   const byAddress = new RegExp(`^(https?://[^/]+)/projets/([0-9a-f-]{36})/${collection}/([1-9][0-9]*)/?$`, "i").exec(reference ?? "");
   const byNumber = new RegExp(`^${prefix}-([1-9][0-9]*)$`, "i").exec(reference ?? "");
   if (!byAddress && !byNumber) return null;
-  const { url, project } = byAddress
+  const { url, project, folder } = byAddress
     ? { url: notedAs(byAddress[1], { address: reference }), project: byAddress[2] }
     : linkedProject();
   const number = byAddress ? byAddress[3] : byNumber[1];
-  return { name: `${prefix}-${number}`, url, project, path: `/api/projets/${project}/${collection}/${number}` };
+  const apiPath = `/api/projets/${project}/${collection}/${number}`;
+  return { name: `${prefix}-${number}`, url, project, path: apiPath, linkedFolder: folder };
 }
 
 // Where the API keeps the User Story or the Release the User names, for a command that takes either.
@@ -1401,12 +1465,12 @@ function linkedProject() {
   return link;
 }
 
-// What init wrote in the current folder, or in the nearest one above it: the address of Specster and the Project. Null
-// in a folder linked to nothing.
+// What init wrote in the current folder, or in the nearest one above it: the address of Specster and the Project, with
+// the folder that holds it, whose CLAUDE.md init writes. Null in a folder linked to nothing.
 function folderLink() {
   for (let folder = process.cwd(); ; folder = path.dirname(folder)) {
     const file = path.join(folder, CONFIG_FILE);
-    if (existsSync(file)) return JSON.parse(readFileSync(file, "utf8"));
+    if (existsSync(file)) return { ...JSON.parse(readFileSync(file, "utf8")), folder };
     if (folder === path.dirname(folder)) return null;
   }
 }
