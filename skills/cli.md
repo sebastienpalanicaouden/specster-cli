@@ -11,6 +11,8 @@ The CLI needs:
 
 When `load`, `brief`, `roadmap` or `spec` writes first, on the standard error, « La section « Meta-specs » de CLAUDE.md est plus ancienne que cette CLI : lancez specster init. », its output is whole all the same: run `npx --yes github:sebastienpalanicaouden/specster-cli init` yourself, with no address, even where `specster` is installed, as an installed CLI may be older than the section. It replaces the « Meta-specs » and « Fiches » sections of this repo's `CLAUDE.md` with the CLI's: read them again there, as their rules hold from then on, and carry on. Should an installed `specster` still write the warning afterwards, it is the older one: tell the User to update it, and run the CLI through `npx` meanwhile.
 
+When one of them writes first, there too, « The documents language of CLAUDE.md is no longer your account's: run specster init. », its output is whole as well: run the same `init`, read again what it changed in `CLAUDE.md`, and carry on, your documents in the language that the line « Documents language » of « Meta-specs » then names.
+
 Any other time the CLI exits with 1, `specster login` included, its standard error is a message for the User, in French: relay it as it is, with what to do when it says so (run `init`, for instance), and stop there.
 
 **A long output**: when the harness saves the CLI's output to a file and shows only its start, such as « Output too large … Full output saved to: … », read that file whole, in chunks if need be. A Sheet's HTML too large to read whole: read its start, measure its size in the file, and warn the User, naming the Sheet with its size, such as « Attention : F-3 fait 4,2 Mo, je n'ai pu en lire que le début. », where the skill running the command says.

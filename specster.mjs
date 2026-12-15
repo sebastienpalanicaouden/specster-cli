@@ -2,15 +2,15 @@
 // Specster from the command line, for a terminal or an agent: connects to Specster through the browser and keeps the
 // Personal Token it receives, says whose account it is connected with, revokes and erases that token, links a folder to
 // a Project, and writes the agent's rules on its meta-specs and on its Sheets in the folder's CLAUDE.md, or replaces
-// them where they differ from its own, as the commands that read a Release or the Roadmap warn, then lists its
-// User Stories, creates them and changes their sentences, reads its Roadmap, lists and creates its Releases, changes
-// their groups and Tags, adds to their Interviews and Spec Versions, writes their Notes, archives them and reads them,
-// whole or as a Brief, or their meta-specs alone, writes a User Story's Notes, gives it its Labels and archives it, lists
-// and writes the Project's Tasks, marks them done or back to do and links them to its User Stories, and lists, reads,
-// creates and changes the Project's Sheets, gives them their Labels and links them to its Tasks and to its User Stories,
-// through Specster's API, with that token, or the one SPECSTER_TOKEN gives. It also says its version, without Specster.
-// It follows no redirection: should Specster have moved to another address, it says how to reach it there, and sends it
-// nothing.
+// them where they differ from its own, with the language of the account as the one the agent writes its documents in,
+// as the commands that read a Release or the Roadmap warn, then lists its User Stories, creates them and changes their
+// sentences, reads its Roadmap, lists and creates its Releases, changes their groups and Tags, adds to their Interviews
+// and Spec Versions, writes their Notes, archives them and reads them, whole or as a Brief, or their meta-specs alone,
+// writes a User Story's Notes, gives it its Labels and archives it, lists and writes the Project's Tasks, marks them
+// done or back to do and links them to its User Stories, and lists, reads, creates and changes the Project's Sheets,
+// gives them their Labels and links them to its Tasks and to its User Stories, through Specster's API, with that token,
+// or the one SPECSTER_TOKEN gives. It also says its version, without Specster. It follows no redirection: should
+// Specster have moved to another address, it says how to reach it there, and sends it nothing.
 
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -52,7 +52,8 @@ const USAGE = `Usage:
                                       connected
   specster logout [address]           revokes the stored token, then erases it from this machine
   specster init <project address>     links this folder to the Project, and writes the “Meta-specs” and “Fiches”
-                                      sections of its CLAUDE.md, or replaces those that differ from this CLI's
+                                      sections of its CLAUDE.md, or replaces those that differ from this CLI's,
+                                      with the language of your account as the documents language
   specster init                       keeps the linked folder's Project, and writes or replaces those sections the
                                       same way in the linked folder's CLAUDE.md
   specster us list                    prints the Project's User Stories, archived ones included, with their sentences
@@ -117,6 +118,10 @@ A Task is named by T-n, in a linked folder only.
 A Sheet is named by F-n in a linked folder, or, for label add and label remove, by its address.
 The CLI only reads the roadmap: adding a Release to the roadmap, removing it, moving it, freezing it and unfreezing it
 are done on the Roadmap page and on the Release's, in Specster; release archive alone takes it out and unfreezes it.
+The documents language, in the “Meta-specs” section, is the one your agent writes its documents in. When the CLI is
+not connected, init keeps the one already there, or writes English. load, brief, roadmap and spec first say, on the
+standard error, that this section is older than this CLI, or that its language is no longer your account's: run
+specster init then.
 Without an address, login, status and logout take the linked folder's Specster, or https://specster.dev.
 Connect the CLI with specster login. SPECSTER_TOKEN, when set, comes before the stored token.`;
 
@@ -143,25 +148,36 @@ const INSTRUCTIONS_FILE = "CLAUDE.md";
 // The heading that ends a section of the instructions: the next one of its level, 3, or above.
 const NEXT_HEADING = /^#{1,3}[ \t]/m;
 
-// How specs and tickets cite a meta-spec, the version its Release is frozen on; that an agent writes no spec of a
-// Release that isn't frozen, stops a ticket citing another version than the frozen one, never freezes nor unfreezes a
-// Release, and draws a grilling and a meta-spec on the Releases of its Base; how it loads a meta-spec, connects the CLI
-// by `specster login` when it isn't, links the folder again by `specster init` when Specster moved, runs `init` when
-// this section is outdated, creates User Stories in the words of those already there, notes Tasks, archives a Release
-// once delivered, of the version its spec cites, and gives it its Tag.
+// The languages an agent writes its documents in, as Specster names the one set on an account, and as the rules do.
+const DOCUMENTS_LANGUAGES = { fr: "French", en: "English" };
+
+// The rule of the « Meta-specs » section on the documents language.
+function documentsLanguageRule(language) {
+  const name = DOCUMENTS_LANGUAGES[language];
+  return `- Documents language: ${name}. Write in ${name} every document you keep in Specster or on GitHub, and every report a skill makes to the User; in the conversation, answer the User in the language they write in.`;
+}
+
+// In which language the agent writes its documents, the one given; how specs and tickets cite a meta-spec, the version
+// its Release is frozen on; that an agent writes no spec of a Release that isn't frozen, stops a ticket citing
+// another version than the frozen one, never freezes nor unfreezes a Release, and draws a grilling and a meta-spec on
+// the Releases of its Base; how it loads a meta-spec, connects the CLI by `specster login` when it isn't, links the
+// folder again by `specster init` when Specster moved, runs `init` when this section is outdated or its language no
+// longer the account's, creates User Stories in the words of those already there, notes Tasks, archives a Release once
+// delivered, of the version its spec cites, and gives it its Tag.
 const META_SPECS_HEADING = /^### Meta-specs[ \t]*$/m;
-const META_SPECS_SECTION = [
+const metaSpecsSection = (language) => [
   "### Meta-specs",
   "",
   "A meta-spec is the Spec Version, in Specster, that specifies a Release: a functional spec holding a mockup of each screen it changes. This repo is linked to its Specster Project by `.specster.json`, so `R-n` names a Release there and `US-n` a User Story. The User orders the Releases to come in the Project's Roadmap, and freezes a Release on its page once it is ready to build: Specster then keeps its Current Spec Version and its Base, the Releases above it in the Roadmap that have a meta-spec, each at its Current Spec Version, and marks it « changée depuis » once it no longer is what was frozen. `specster roadmap` prints the Roadmap in its order: the CLI only reads it, and freezes nothing, but for `specster release archive`, which takes a Release out of it and unfreezes it.",
   "",
+  documentsLanguageRule(language),
   "- A spec or ticket written from a meta-spec opens with « Meta-spec : R-n vN. Elle fait foi pour l'apparence et le comportement de ce qu'elle change, l'app réelle pour le reste de chaque écran, sauf les exceptions écrites ici ; ses commandes de démonstration ne font pas partie de la feature. », naming the exact version, the one the Release is frozen on, and lists those exceptions. Each ticket repeats the line, for `/implement` reads the ticket alone.",
   "- Before implementing a ticket that cites a meta-spec, load that version: `specster load R-n vN`, or `npx --yes github:sebastienpalanicaouden/specster-cli load R-n vN` where `specster` isn't installed. When the CLI isn't connected, connect it as below rather than working from the ticket alone. Older specs and tickets name a User Story instead, which `specster load US-n vN` still reads, through its Release. Then compare the version the ticket cites with the one named by the state `load` writes under the Release's title, such as « Figée le 8 décembre 2026 à 10:05 : v2, sur R-12 v2 »: when the Release is frozen on another version, stop there, implement nothing, and tell the User, naming both versions. Otherwise, frozen on that version, « changée depuis » or not, or not frozen, carry on: a spec already written goes to its end.",
   "- Write no spec of a Release that isn't frozen. Before writing one, run `specster load R-n`, through `npx` as above, and read the state it writes under the Release's title. Write no spec, and tell the User what to do, when it says « Pas figée · hors de la roadmap »: add it to the Roadmap, then freeze it; « Pas figée »: freeze it; « … · changée depuis »: freeze it again; or when the line under it says « Base pas encore livrée : … »: deliver the Release it names first, or move this one above it in the Roadmap and freeze it again. Only « Figée le … : vN, sur … », with no such line, lets you write the spec, which then cites that vN. When `load` writes no state under the title of a Release in progress, Specster is older than the Roadmap: tell the User it can't say yet whether the Release is frozen, and write the spec only if they ask you to. A Release without a meta-spec is never built: work with no screen to draw is done as a Task, outside any Release. These are rules you follow, not a lock: a spec already written goes to its end, and the User may always write one by hand.",
   "- Never freeze a Release, nor unfreeze one, nor take a frozen Release out of the Roadmap, even when the User asks, through a browser you drive as well: tell them so, as they do it themselves, on the Release's page. The one exception is archiving a Release, once delivered or when the User has you cancel it, which unfreezes it and takes it out of the Roadmap.",
   "- A grilling and a meta-spec of a Release in the Roadmap start from the app as it will be once the Releases of its Base are delivered. Read them in the « ## Base » section that `specster brief` and `specster load` print, never in your memory nor in the code, where they aren't yet. Of the Releases it names, load the meta-spec of each one that touches the screens of yours, and in doubt load it: `specster spec R-a vN`, the version its line names, which is its Current Spec Version, as `specster spec R-a` prints it. The real app is always read in the code. Under the header of the meta-spec you send, write those you read and those you set aside, such as « Lues : R-12 v2 ; écartées : R-13 v1 », with « aucune » for an empty side; a Base of « l'app réelle » has no such line.",
   "- When the CLI says it isn't connected, « La CLI n'est pas connectée à … : lancez specster login. », or that its stored token was refused, « Le jeton rangé a été refusé (supprimé ou révoqué) : lancez specster login. », run `specster login` yourself, in the background, through `npx` as above. Give the User the code it prints, and ask them to check it on the page it opens in their browser, or at the address it prints when it opens none, then to click « Autoriser ». Once it prints « Connecté en tant que … », run your command again and carry on; should it exit with 1 instead, give the User its message. When the CLI says Specster moved, « Specster a changé d'adresse : … », run the `specster init` it gives yourself, then `specster login` as just said, giving the User its code and waiting for their « Autoriser », then run your command again; when it gives a new address to use instead, « Utilisez la nouvelle adresse : … », run your command again with that address. When the CLI says « Le jeton de SPECSTER_TOKEN est refusé : retirez-le ou remplacez-le. », ask the User to remove `SPECSTER_TOKEN` or replace its token, in their own terminal rather than in the conversation: it comes before the token `specster login` stores.",
-  "- When a command writes first, on the standard error, « La section « Meta-specs » de CLAUDE.md est plus ancienne que cette CLI : lancez specster init. », its output is whole all the same: run `specster init` yourself, with no address, through `npx --yes github:sebastienpalanicaouden/specster-cli init` even where `specster` is installed, as an installed CLI may be older than the section, which it would replace by its own. It replaces this section and « Fiches » with the CLI's: read them again in CLAUDE.md, as their rules hold from then on, and carry on. Should an installed `specster` still write the warning afterwards, it is the older one: tell the User to update it, and run the CLI through `npx` meanwhile.",
+  "- When a command writes first, on the standard error, « La section « Meta-specs » de CLAUDE.md est plus ancienne que cette CLI : lancez specster init. », its output is whole all the same: run `specster init` yourself, with no address, through `npx --yes github:sebastienpalanicaouden/specster-cli init` even where `specster` is installed, as an installed CLI may be older than the section, which it would replace by its own. It replaces this section and « Fiches » with the CLI's: read them again in CLAUDE.md, as their rules hold from then on, and carry on. Should an installed `specster` still write the warning afterwards, it is the older one: tell the User to update it, and run the CLI through `npx` meanwhile. When it writes first « The documents language of CLAUDE.md is no longer your account's: run specster init. », its output is whole too: run `specster init` the same way, read again what it changed in CLAUDE.md, and carry on, your documents in the language that the line « Documents language » then names.",
   "- To create a User Story in the linked Project, or change its sentence, run `specster us create`, or `specster us edit US-n`, with the sentence on its standard input, through `npx` as above. Write the sentence as « En tant que …, je veux …, afin de … », when creating as when editing. When the role, the need or the benefit is missing, ask the User for it rather than inventing it; when all three are there, create or edit without asking for confirmation. Before creating one, run `specster us list` and write the sentence in the words the existing ones use, for the role as for the domain's terms; when one already seems to say the same, name it in one line, such as « US-12 dit déjà : « … ». La créer quand même ? », and create it only once the User says yes.",
   "- To read the Tasks of the linked Project, run `specster task list`, or `specster task list --done` for those done, through `npx` as above. When the User asks you to note a Task, add it at once with `specster task add`, its text on its standard input. When, while working, you notice something to do outside your current work, propose it in one line, such as « Ajouter la tâche : … ? », and add it only once the User says yes: unlike a User Story, a Task is never added unasked. When you create a User Story from a Task, link them on your own with `specster task link T-n US-n`. Change a Task's text, delete it, mark it done or back to do (`specster task edit T-n`, `task delete T-n`, `task done T-n`, `task undone T-n`) only when the User asks, never on your own.",
   "- After merging a PR, archive each Release it delivers, without waiting for the deploy tag. The tickets the PR closed name their Releases (« Meta-spec : R-n vN »). A Release is delivered once its spec and every ticket citing « Meta-spec : R-n » are closed (check each citation is R-n itself, not R-n0); while one of them is open, it stays in progress. For each one delivered, add its delivery Note, give « merged » to it and to each of its User Stories, archive it, and tell the User in one line: `specster note add R-n` with the Note on its standard input, then `specster label add R-n merged`, then `specster label add US-n merged` for each of its User Stories, then `specster release archive R-n vN`, vN the version it was built from, the one its spec cites, or the later one its last tickets cite after a group change, through `npx` as above. Only a Release whose state `specster load R-n` writes « Pas figée », with or without « · hors de la roadmap », its spec written before it could be frozen, is archived without a version: `specster release archive R-n`. A Release the User has you cancel is archived without a version nor « merged »: `specster release archive R-n`. If a Label can't be given, for instance because its list has no « merged » Label, archive it all the same and say so in that line. Give no other Label unless the User asks. The Note, in French, on this model:",
@@ -193,16 +209,21 @@ const SHEETS_SECTION = [
   "- Marking a Sheet as a Favorite, archiving it, unarchiving it and deleting it are the User's, on its page: when asked for one, say so.",
 ].join("\n");
 
-// The sections `init` writes, in this order, each with the name it says and the heading of the section it goes right
-// after when it is missing: none for « Meta-specs », which then goes at the end of the file.
+// The sections `init` writes, in this order, each with the name it says, its text for a documents language, which
+// « Fiches » doesn't depend on, and the heading of the section it goes right after when it is missing: none for
+// « Meta-specs », which then goes at the end of the file.
 const INSTRUCTION_SECTIONS = [
-  { name: "Meta-specs", heading: META_SPECS_HEADING, text: META_SPECS_SECTION, after: null },
-  { name: "Fiches", heading: SHEETS_HEADING, text: SHEETS_SECTION, after: META_SPECS_HEADING },
+  { name: "Meta-specs", heading: META_SPECS_HEADING, textIn: metaSpecsSection, after: null },
+  { name: "Fiches", heading: SHEETS_HEADING, textIn: () => SHEETS_SECTION, after: META_SPECS_HEADING },
 ];
 
 // What `load`, `brief`, `roadmap` and `spec` write first, on the standard error, when the « Meta-specs » section of the
 // linked folder's CLAUDE.md differs from this CLI's, for the agent to run `init`.
 const OUTDATED_INSTRUCTIONS = "The “Meta-specs” section of CLAUDE.md is older than this CLI: run specster init.";
+
+// What they write there when that section is this CLI's, in another documents language than the account's.
+const OUTDATED_DOCUMENTS_LANGUAGE =
+  "The documents language of CLAUDE.md is no longer your account's: run specster init.";
 
 // How a Sheet's HTML is sent, kept byte for byte.
 const HTML = "text/html; charset=utf-8";
@@ -436,14 +457,47 @@ async function approvedToken(address, { deviceCode, expiresIn, interval }) {
 }
 
 // Writes the folder's link to the Project whose address the User copied from their browser, or, given none in a linked
-// folder, keeps the link it has, as an agent does on the warning that its CLAUDE.md is older than the CLI; then writes
-// the « Meta-specs » and « Fiches » sections of the CLAUDE.md beside that link, and says what it did to each. Without
-// an address outside a linked folder, it is refused, as an address that names no Project is.
+// folder, keeps the link it has, as an agent does on the warning that its CLAUDE.md is older than the CLI, or in
+// another language than the account's; then writes the « Meta-specs » and « Fiches » sections of the CLAUDE.md beside
+// that link, and says what it did to each, then, last, the documents language written: the account's, or, when Specster
+// can't say it, as before `login`, the one already there, or else English, with the reason. Without an address outside a
+// linked folder, it is refused, as an address that names no Project is.
 async function init([address]) {
   const link = address === undefined ? folderLink() : linkThisFolder(address);
   if (!link) throw new UserError(`Give the Project's address, copied from the browser.\n\n${USAGE}`);
   console.log(`This folder is linked to project ${link.project} of ${link.url}.`);
-  for (const line of writeInstructionSections(path.join(link.folder, INSTRUCTIONS_FILE))) console.log(line);
+  notedAs(link.url, address === undefined ? { project: link.project } : { address });
+  const { language: ofAccount, unknown } = await accountLanguage(link.url);
+  const file = path.join(link.folder, INSTRUCTIONS_FILE);
+  const kept = documentsLanguageIn(sectionOf(file, META_SPECS_HEADING)?.text ?? "");
+  const language = ofAccount ?? kept ?? "en";
+  for (const line of writeInstructionSections(file, language)) console.log(line);
+  const why = ofAccount ? "as set on your account." : `${kept ? "kept" : "by default"}: ${unknown}`;
+  console.log(`Documents language: ${DOCUMENTS_LANGUAGES[language]}, ${why}`);
+}
+
+// The language of the account whose token a command would send to Specster at this address, `language`, `fr` or `en`,
+// or why it can't be known, `unknown`, as `init` says it: no token or one refused, which both are the CLI not
+// connected, a Specster that doesn't say it, older than the CLI, or whatever else would stop a command, such as a
+// Specster out of reach, or another site's page answering in its place. It never stops one itself.
+async function accountLanguage(url) {
+  try {
+    const sent = commandToken(url);
+    const account = sent && (await accountOf(url, sent.token));
+    if (!account) return { unknown: "the CLI is not connected." };
+    if (Object.hasOwn(DOCUMENTS_LANGUAGES, account.language ?? "")) return { language: account.language };
+    return { unknown: `Specster, at ${url}, is older than the CLI.` };
+  } catch (error) {
+    if (error instanceof UserError) return { unknown: error.message };
+    return { unknown: `Specster does not answer at ${url}: ${error.message}` };
+  }
+}
+
+// The documents language that the rule of this section on it names, the first one should it have two, even as another
+// CLI words the rest; undefined without such a rule.
+function documentsLanguageIn(text) {
+  const name = /^- Documents language: (\w+)\./m.exec(text)?.[1];
+  return Object.keys(DOCUMENTS_LANGUAGES).find((language) => DOCUMENTS_LANGUAGES[language] === name);
 }
 
 // Links the current folder to the Project at this address, in English or in French, writing its .specster.json in place
@@ -456,30 +510,53 @@ function linkThisFolder(address) {
   return { url, project, folder: process.cwd() };
 }
 
-// Writes in this CLAUDE.md, created if missing, each of the two sections as this CLI has it, and gives a line for each
-// one it wrote. A section whose heading the file lacks is added: « Meta-specs » at its end, as a User pasting it would,
-// then « Fiches » right after the « Meta-specs » section, that is before the next heading of that level or above, or
-// at the end without one. A section that differs from this CLI's is replaced, from its heading to the next heading of
-// its level or above, or to the end of the file, without the blank lines that part it from what follows, which stay,
-// whatever a project added to it by hand. A section the same as this CLI's is left as it is. The rest of the file stays
-// byte for byte, and the file isn't written at all when nothing changes in it.
-function writeInstructionSections(file) {
+// Writes in this CLAUDE.md, created if missing, each of the two sections as this CLI has it in this documents language,
+// and gives a line for each one it added or replaced. A section whose heading the file lacks is added: « Meta-specs »
+// at its end, as a User pasting it would, then « Fiches » right after the « Meta-specs » section, that is before the
+// next heading of that level or above, or at the end without one. A section that differs from this CLI's is replaced,
+// from its heading to the next heading of its level or above, or to the end of the file, without the blank lines that
+// part it from what follows, which stay, whatever a project added to it by hand. In a section the same as this CLI's
+// but for its documents language, the rule on that language alone changes, for which no line is given, and a section
+// the same is left as it is. The rest of the file stays byte for byte, and the file isn't written at all when nothing
+// changes in it.
+function writeInstructionSections(file, language) {
   const before = existsSync(file) ? readFileSync(file, "utf8") : "";
   let instructions = before;
   const written = [];
-  for (const { name, heading, text, after } of INSTRUCTION_SECTIONS) {
+  for (const { name, heading, textIn, after } of INSTRUCTION_SECTIONS) {
     const section = sectionIn(instructions, heading);
     if (section === null) {
       const at = after === null ? instructions.length : sectionIn(instructions, after).until;
-      instructions = withSection(instructions, at, text);
+      instructions = withSection(instructions, at, textIn(language));
       written.push(`The “${name}” section is added to ${INSTRUCTIONS_FILE}.`);
-    } else if (section.text !== text) {
-      instructions = `${instructions.slice(0, section.start)}${text}${instructions.slice(section.end)}`;
-      written.push(`The “${name}” section of ${INSTRUCTIONS_FILE} is replaced by this CLI's.`);
+      continue;
     }
+    const ownLanguage = languageAsWritten(section.text, textIn);
+    let upToDate;
+    if (ownLanguage === undefined) {
+      upToDate = textIn(language);
+      written.push(`The “${name}” section of ${INSTRUCTIONS_FILE} is replaced by this CLI's.`);
+    } else {
+      // As it is in the file, its line endings included. « Fiches » has no such rule, so nothing changes in it.
+      const own = instructions.slice(section.start, section.end);
+      upToDate = own.replace(documentsLanguageRule(ownLanguage), documentsLanguageRule(language));
+    }
+    instructions = `${instructions.slice(0, section.start)}${upToDate}${instructions.slice(section.end)}`;
   }
   if (instructions !== before) writeFileSync(file, instructions);
   return written;
+}
+
+// The documents language in which this CLI, by `textIn`, writes a section word for word as this one, either of them for
+// « Fiches », which names none; undefined for a section that differs from this CLI's in both, which is outdated, such
+// as one without the rule on that language.
+function languageAsWritten(text, textIn) {
+  return Object.keys(DOCUMENTS_LANGUAGES).find((language) => textIn(language) === text);
+}
+
+// The section under this heading in this CLAUDE.md, as `sectionIn` gives it, null without that file too.
+function sectionOf(file, heading) {
+  return existsSync(file) ? sectionIn(readFileSync(file, "utf8"), heading) : null;
 }
 
 // Where the section under this heading lies in the instructions, which `init` and the warning of an outdated section
@@ -499,15 +576,22 @@ function sectionIn(instructions, heading) {
 }
 
 // Writes on the standard error, before anything the command prints, that the « Meta-specs » section of the CLAUDE.md
-// beside the folder's link to a Project differs from this CLI's, as `init` compares it: an agent then runs `init`. It
-// refuses nothing. Nothing is compared without that file, or without that section in it, nor for a command given an
-// address, which no folder's link names.
-function warnOfOutdatedInstructions(linkedFolder) {
+// beside the folder's link to a Project, at this address of Specster, differs from this CLI's, as `init` compares it,
+// or, being the same, that its documents language isn't the account's, which it asks Specster for: an agent then runs
+// `init`. It refuses nothing, and says nothing when the account's language can't be known: without a token, for one, the
+// command then says so itself. Nothing is compared without that file, or without that section in it, nor for a command
+// given an address, which no folder's link names.
+async function warnOfOutdatedInstructions(url, linkedFolder) {
   if (linkedFolder === undefined) return;
-  const file = path.join(linkedFolder, INSTRUCTIONS_FILE);
-  if (!existsSync(file)) return;
-  const section = sectionIn(readFileSync(file, "utf8"), META_SPECS_HEADING);
-  if (section !== null && section.text !== META_SPECS_SECTION) console.error(OUTDATED_INSTRUCTIONS);
+  const section = sectionOf(path.join(linkedFolder, INSTRUCTIONS_FILE), META_SPECS_HEADING);
+  if (section === null) return;
+  const written = languageAsWritten(section.text, metaSpecsSection);
+  if (written === undefined) {
+    console.error(OUTDATED_INSTRUCTIONS);
+    return;
+  }
+  const { language } = await accountLanguage(url);
+  if (language !== undefined && language !== written) console.error(OUTDATED_DOCUMENTS_LANGUAGE);
 }
 
 // The instructions with the section put in at this place, a blank line parting it from what comes before it, and from
@@ -588,11 +672,12 @@ async function listReleases() {
 // and its User Stories. Neither its delivered Releases nor those out of it. Without any, its own message. It only reads:
 // no command puts a Release in the Roadmap, takes one out, moves, freezes or unfreezes one, which the User does on
 // Specster's pages. Against a Specster older than the Roadmap, which doesn't serve its path, it says Specster is older
-// than the CLI, as any command newer than Specster does. It first warns of a CLAUDE.md older than the CLI.
+// than the CLI, as any command newer than Specster does. It first warns of a CLAUDE.md older than the CLI, or in another
+// documents language than the account's.
 async function roadmap(args) {
   if (args.length > 0) throw new UserError(USAGE);
   const { url, project, folder } = linkedProject();
-  warnOfOutdatedInstructions(folder);
+  await warnOfOutdatedInstructions(url, folder);
   const { releases } = await api(url, `/api/projects/${project}/roadmap`);
   if (releases.length === 0) {
     console.log("This Project's roadmap is empty.");
@@ -1121,11 +1206,11 @@ function sheetPath(project, number) {
 
 // What an agent reads before working on the Release or the User Story. A User Story in a Release leads to it, as it holds
 // its Interview and its Spec Versions. Nothing is printed unless all of it can be, but the warning of a CLAUDE.md older
-// than the CLI, first.
+// than the CLI, or in another documents language than the account's, first.
 async function load([reference, version]) {
   const target = namesRelease(reference) ? releaseAt(reference) : userStoryAt(reference);
   const shown = askedVersion(version);
-  warnOfOutdatedInstructions(target.linkedFolder);
+  await warnOfOutdatedInstructions(target.url, target.linkedFolder);
   console.log(namesRelease(reference) ? await loadedRelease(target, shown) : await loadedUserStory(target, shown));
 }
 
@@ -1214,11 +1299,12 @@ async function loadedUserStory(userStory, asked) {
 // The Brief: what the Release says of its need, for an agent to read alone before a grilling, with the whole HTML of the
 // Sheets linked to its User Stories, then, last, its Base, which isn't part of the Brief: where a grilling starts from.
 // It says nothing of whether the Release is frozen. Its Interview is read only to count its Entries. Nothing is printed
-// unless all of it can be, but the warning of a CLAUDE.md older than the CLI, first.
+// unless all of it can be, but the warning of a CLAUDE.md older than the CLI, or in another documents language than the
+// account's, first.
 async function brief([reference, ...others]) {
   // Anything after the Release gets the same refusal, so that no argument is ignored in silence.
   const release = releaseAt(others.length === 0 ? reference : null);
-  warnOfOutdatedInstructions(release.linkedFolder);
+  await warnOfOutdatedInstructions(release.url, release.linkedFolder);
   const [{ number, title, archivedAt, userStories, tasks, sheets, currentSpecVersion, base }, { notes }, { entries }] =
     await Promise.all([
       releaseWithSheetsHtml(release),
@@ -1246,13 +1332,13 @@ async function brief([reference, ...others]) {
 // read in the Project by the User Story's own route, so that one taken out of the Release since keeps its sentence, and
 // one deleted since, which that route no longer finds, reads « US-12 · deleted since ». Neither its Interview, nor
 // Notes, Tasks, Sheets, Labels or Tag. It only reads, and prints nothing unless all of it can be, but the warning of a
-// CLAUDE.md older than the CLI, first.
+// CLAUDE.md older than the CLI, or in another documents language than the account's, first.
 async function spec([reference, version, ...others]) {
   // Anything after the version gets the usage, so that no argument is ignored in silence.
   if (others.length > 0) throw new UserError(USAGE);
   const release = releaseAt(reference);
   const asked = askedVersion(version);
-  warnOfOutdatedInstructions(release.linkedFolder);
+  await warnOfOutdatedInstructions(release.url, release.linkedFolder);
   const { number, title, currentSpecVersion, specVersions } = await api(release.url, release.path);
   if (currentSpecVersion === null) throw new UserError(`${release.name} has no meta-spec yet.`);
   const shown = asked ?? currentSpecVersion;
