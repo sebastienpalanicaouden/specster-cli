@@ -2,15 +2,15 @@
 // Specster from the command line, for a terminal or an agent: connects to Specster through the browser and keeps the
 // Personal Token it receives, says whose account it is connected with, revokes and erases that token, links a folder to
 // a Project, and writes the agent's rules on its meta-specs and on its Sheets in the folder's CLAUDE.md, or replaces
-// them where they differ from its own, as the commands that read a Release or the Roadmap warn, then lists its
-// User Stories, creates them and changes their sentences, reads its Roadmap, lists and creates its Releases, changes
-// their groups and Tags, adds to their Interviews and Spec Versions, writes their Notes, archives them and reads them,
-// whole or as a Brief, or their meta-specs alone, writes a User Story's Notes, gives it its Labels and archives it, lists
-// and writes the Project's Tasks, marks them done or back to do and links them to its User Stories, and lists, reads,
-// creates and changes the Project's Sheets, gives them their Labels and links them to its Tasks and to its User Stories,
-// through Specster's API, with that token, or the one SPECSTER_TOKEN gives. It also says its version, without Specster.
-// It follows no redirection: should Specster have moved to another address, it says how to reach it there, and sends it
-// nothing.
+// them where they differ from its own, with the language of the account as the one the agent writes its documents in,
+// as the commands that read a Release or the Roadmap warn, then lists its User Stories, creates them and changes their
+// sentences, reads its Roadmap, lists and creates its Releases, changes their groups and Tags, adds to their Interviews
+// and Spec Versions, writes their Notes, archives them and reads them, whole or as a Brief, or their meta-specs alone,
+// writes a User Story's Notes, gives it its Labels and archives it, lists and writes the Project's Tasks, marks them
+// done or back to do and links them to its User Stories, and lists, reads, creates and changes the Project's Sheets,
+// gives them their Labels and links them to its Tasks and to its User Stories, through Specster's API, with that token,
+// or the one SPECSTER_TOKEN gives. It also says its version, without Specster. It follows no redirection: should
+// Specster have moved to another address, it says how to reach it there, and sends it nothing.
 
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -25,6 +25,11 @@ const CONFIG_FILE = ".specster.json";
 // The Specster a command such as login connects to, given no address, in a folder linked to nothing.
 const DEFAULT_ADDRESS = "https://specster.dev";
 
+// How the address of a Project's page starts, as a regular expression: the address of Specster, then the Project, under
+// its name in English, /projects/<id>, or in French, /projets/<id>, as an older Specster's pages have it. The API's
+// routes have names of their own, in English alone, /api/projects/<id>/….
+const PROJECT_ADDRESS = "(https?://[^/]+)/(?:projects|projets)/([0-9a-f-]{36})";
+
 // The program of macOS that keeps the Keychain, which the CLI runs to store its tokens there and read them back.
 // SPECSTER_SECURITY names another in its place, such as /usr/bin/false, to see by hand what login does when the
 // Keychain refuses, without touching it.
@@ -38,88 +43,102 @@ const KEYCHAIN_SERVICE = "specster-cli";
 // longer line as a command of its own.
 const SECURITY_LINE_MAX = 4094;
 
-const USAGE = `Usage :
-  specster --version                  affiche la version de la CLI
-  specster login [adresse] [--no-browser]
-                                      connecte la CLI à Specster par le navigateur, qui s'ouvre sur la page de son
-                                      code sauf avec --no-browser, et range son jeton
-  specster status [adresse]           dit avec quel compte, sur quelle adresse et avec quel jeton la CLI est connectée
-  specster logout [adresse]           révoque le jeton rangé, puis l'efface de cette machine
-  specster init <adresse du projet>   relie ce dossier au projet, et écrit les sections « Meta-specs » et « Fiches »
-                                      de son CLAUDE.md, ou remplace celles qui diffèrent de celles de cette CLI
-  specster init                       garde le projet du dossier relié, et écrit ou remplace de même ces sections
-                                      dans le CLAUDE.md du dossier relié
-  specster us list                    affiche les User Stories du projet, archivées comprises, avec leur phrase
-  specster us create                  crée une User Story dans le projet, avec l'entrée standard pour phrase
-  specster us edit <US-n>             remplace la phrase de la User Story par l'entrée standard
-  specster roadmap                    affiche les Releases de la roadmap du projet dans leur ordre, chacune avec son
-                                      étape et ses User Stories, sans les Releases livrées
-  specster release list               affiche les Releases du projet, la plus récente d'abord
-  specster release create "<titre>" [US-n…]
-                                      crée une Release dans le projet, et y ajoute les User Stories
-  specster release add <R-n> <US-n>…  ajoute des User Stories à la Release
+const USAGE = `Usage:
+  specster --version                  prints the CLI's version
+  specster login [address] [--no-browser]
+                                      connects the CLI to Specster through the browser, which opens on the page of its
+                                      code unless given --no-browser, and stores its token
+  specster status [address]           says with which account, on which address and with which token the CLI is
+                                      connected
+  specster logout [address]           revokes the stored token, then erases it from this machine
+  specster init <project address>     links this folder to the Project, and writes the “Meta-specs” and “Sheets”
+                                      sections of its CLAUDE.md, or replaces those that differ from this CLI's,
+                                      with the language of your account as the documents language
+  specster init                       keeps the linked folder's Project, and writes or replaces those sections the
+                                      same way in the linked folder's CLAUDE.md
+  specster us list                    prints the Project's User Stories, archived ones included, with their sentences
+  specster us create                  creates a User Story in the Project, with the standard input as its sentence
+  specster us edit <US-n>             replaces the User Story's sentence with the standard input
+  specster roadmap                    prints the Releases of the Project's roadmap in its order, each with its stage
+                                      and its User Stories, without the delivered Releases
+  specster release list               prints the Project's Releases, the most recent first
+  specster release create "<title>" [US-n…]
+                                      creates a Release in the Project, and adds the User Stories to it
+  specster release add <R-n> <US-n>…  adds User Stories to the Release
   specster release remove <R-n> <US-n>…
-                                      retire des User Stories de la Release, sans les supprimer
-  specster release tag <R-n> <texte>  pose le tag de la Release, un texte vide le retire
+                                      removes User Stories from the Release, without deleting them
+  specster release tag <R-n> <text>   sets the Release's tag, an empty text removes it
   specster release archive <R-n> [vN]
-                                      archive la Release, avec ses User Stories, livrée de sa version de spec vN,
-                                      ou, sans vN, de celle de son dernier figeage
-  specster release unarchive <R-n>    désarchive la Release, avec ses User Stories
-  specster interview add <R-n>        ajoute l'entrée standard à l'interview de la Release
-  specster spec-version add <R-n>     ajoute l'entrée standard, du HTML, comme version de spec de la Release
-  specster note add <US-n|R-n>        ajoute l'entrée standard comme note de la User Story ou de la Release
-  specster note edit <US-n|R-n> <N>   remplace le texte de la note N par l'entrée standard
-  specster note list <US-n|R-n>       affiche les notes de la User Story ou de la Release
-  specster label list                 affiche les Labels des User Stories, ceux des Releases et ceux des fiches
-  specster label add <US-n|R-n|F-n> <nom>…
-                                      pose des Labels de sa liste sur la User Story, la Release ou la fiche
-  specster label remove <US-n|R-n|F-n> <nom>…
-                                      retire des Labels de la User Story, de la Release ou de la fiche
-  specster archive <US-n>             archive la User Story, si elle n'est dans aucune Release
-  specster unarchive <US-n>           désarchive la User Story, si elle n'est dans aucune Release
-  specster task list [--done]         affiche les tâches à faire du projet, ou ses tâches faites avec --done
-  specster task add                   crée une tâche dans le projet, avec l'entrée standard pour texte
-  specster task edit <T-n>            remplace le texte de la tâche par l'entrée standard
-  specster task delete <T-n>          supprime la tâche, avec ses liens aux User Stories
-  specster task done <T-n>            marque la tâche comme faite
-  specster task undone <T-n>          remet la tâche à faire
-  specster task link <T-n> <US-n>…    relie la tâche aux User Stories
-  specster task unlink <T-n> <US-n>…  délie la tâche des User Stories
-  specster sheet list                 affiche les fiches du projet, celles en cours puis les archivées
-  specster sheet load <F-n>           affiche le HTML de la fiche, sans rien autour
-  specster sheet create --title "<titre>"
-                                      crée une fiche dans le projet, avec l'entrée standard, du HTML, pour contenu
-  specster sheet edit <F-n> [--title "<titre>"]
-                                      change le titre de la fiche, remplace son HTML par l'entrée standard, ou les deux
-  specster sheet link <F-n> <T-n|US-n>…
-                                      relie la fiche aux tâches et aux User Stories
-  specster sheet unlink <F-n> <T-n|US-n>…
-                                      délie la fiche des tâches et des User Stories
-  specster load <R-n> [vN]            affiche la Release, si elle est figée, ses User Stories avec leurs notes et
-                                      leurs tâches, les fiches reliées sans leur HTML, sa base, son interview et
-                                      une version de spec, la version courante si vN n'est pas donnée
-  specster load <US-n> [vN]           affiche la Release de la User Story, ou, sans Release, sa phrase, ses notes
-                                      et ses tâches
-  specster brief <R-n>                affiche la Release, ses User Stories avec leurs notes et leurs tâches,
-                                      les fiches reliées avec leur HTML, et ses notes, puis sa base
-  specster spec <R-n> [vN]            affiche une meta-spec seule de la Release, les phrases des User Stories
-                                      qu'elle couvre puis son HTML, la version courante si vN n'est pas donnée
+                                      archives the Release, with its User Stories, delivered from its Spec Version vN,
+                                      or, without vN, from the one it was last frozen on
+  specster release unarchive <R-n>    unarchives the Release, with its User Stories
+  specster interview add <R-n>        adds the standard input to the Release's interview
+  specster spec-version add <R-n>     adds the standard input, HTML, as a Spec Version of the Release
+  specster note add <US-n|R-n>        adds the standard input as a Note of the User Story or the Release
+  specster note edit <US-n|R-n> <N>   replaces the text of Note N with the standard input
+  specster note list <US-n|R-n>       prints the Notes of the User Story or the Release
+  specster label list                 prints the Labels of the User Stories, those of the Releases and those of the Sheets
+  specster label add <US-n|R-n|S-n> <name>…
+                                      gives the User Story, the Release or the Sheet Labels of its list
+  specster label remove <US-n|R-n|S-n> <name>…
+                                      takes Labels off the User Story, the Release or the Sheet
+  specster archive <US-n>             archives the User Story, if it is in no Release
+  specster unarchive <US-n>           unarchives the User Story, if it is in no Release
+  specster task list [--done]         prints the Project's Tasks to do, or those done with --done
+  specster task add                   creates a Task in the Project, with the standard input as its text
+  specster task edit <T-n>            replaces the Task's text with the standard input
+  specster task delete <T-n>          deletes the Task, with its links to User Stories
+  specster task done <T-n>            marks the Task as done
+  specster task undone <T-n>          puts the Task back to do
+  specster task link <T-n> <US-n>…    links the Task to the User Stories
+  specster task unlink <T-n> <US-n>…  unlinks the Task from the User Stories
+  specster sheet list                 prints the Project's Sheets, those in progress then the archived ones
+  specster sheet load <S-n>           prints the Sheet's HTML alone, with its number and its title on the standard error
+  specster sheet create --title "<title>"
+                                      creates a Sheet in the Project, with the standard input, HTML, as its content
+  specster sheet edit <S-n> [--title "<title>"]
+                                      changes the Sheet's title, replaces its HTML with the standard input, or both
+  specster sheet link <S-n> <T-n|US-n>…
+                                      links the Sheet to the Tasks and the User Stories
+  specster sheet unlink <S-n> <T-n|US-n>…
+                                      unlinks the Sheet from the Tasks and the User Stories
+  specster load <R-n> [vN]            prints the Release, whether it is frozen, its User Stories with their Notes and
+                                      their Tasks, the linked Sheets without their HTML, its Base, its interview and a
+                                      Spec Version, the Current one when vN is not given
+  specster load <US-n> [vN]           prints the User Story's Release, or, in no Release, its sentence, its Notes and
+                                      its Tasks
+  specster brief <R-n>                prints the Release, its User Stories with their Notes and their Tasks, the
+                                      linked Sheets with their HTML, and its own Notes, then its Base
+  specster spec <R-n> [vN]            prints a meta-spec of the Release alone, the sentences of the User Stories it
+                                      covers then its HTML, the Current Spec Version when vN is not given
 
-Une User Story se désigne par US-n dans un dossier relié, ou par son adresse.
-Une Release se désigne par R-n dans un dossier relié, ou par son adresse.
-Une tâche se désigne par T-n, dans un dossier relié seulement.
-Une fiche se désigne par F-n dans un dossier relié, ou, pour label add et label remove, par son adresse.
-La CLI ne fait que lire la roadmap : ajouter une Release à la roadmap, l'en retirer, la déplacer, la figer et la
-défiger se font sur la page Roadmap et sur celle de la Release, dans Specster ; seul release archive l'en sort et la
-défige.
-Sans adresse, login, status et logout prennent le Specster du dossier relié, ou https://specster.dev.
-Connectez la CLI par specster login. Si SPECSTER_TOKEN est défini, il passe avant le jeton rangé.`;
+A User Story is named by US-n in a linked folder, or by its address.
+A Release is named by R-n in a linked folder, or by its address.
+A Task is named by T-n, in a linked folder only.
+A Sheet is named by S-n in a linked folder, or, for label add and label remove, by its address.
+The CLI only reads the roadmap: adding a Release to the roadmap, removing it, moving it, freezing it and unfreezing it
+are done on the Roadmap page and on the Release's, in Specster; release archive alone takes it out and unfreezes it.
+The documents language, in the “Meta-specs” section, is the one your agent writes its documents in. When the CLI is
+not connected, init keeps the one already there, or writes English. load, brief, roadmap and spec first say, on the
+standard error, that this section is older than this CLI, or that its language is no longer your account's: run
+specster init then.
+Without an address, login, status and logout take the linked folder's Specster, or https://specster.dev.
+Connect the CLI with specster login. SPECSTER_TOKEN, when set, comes before the stored token.`;
 
-// As Specster's pages show them, such as « 29 octobre 2026 à 15:51 », in Paris time.
-const DATE_FORMAT = new Intl.DateTimeFormat("fr-FR", { dateStyle: "long", timeStyle: "short", timeZone: "Europe/Paris" });
+// How everything the CLI prints is written, in English for every account: the dates and the lists as in Britain, as
+// Specster writes its own in English.
+const LOCALE = "en-GB";
 
-// As the « Tâches » page shows a Task's dates, without the time, such as « 9 novembre 2026 », in Paris time.
-const DAY_FORMAT = new Intl.DateTimeFormat("fr-FR", { dateStyle: "long", timeZone: "Europe/Paris" });
+// Such as « 29 October 2026 at 15:51 », in Paris time, on 24 hours.
+const DATE_FORMAT = new Intl.DateTimeFormat(LOCALE, {
+  dateStyle: "long",
+  timeStyle: "short",
+  hourCycle: "h23",
+  timeZone: "Europe/Paris",
+});
+
+// The dates of a Task, and of a linked Sheet, without the time, such as « 9 November 2026 », in Paris time.
+const DAY_FORMAT = new Intl.DateTimeFormat(LOCALE, { dateStyle: "long", timeZone: "Europe/Paris" });
 
 // The agent's instructions, in the folder `init` links, and the two sections it writes there. A section under one of
 // these headings that differs from this CLI's is this CLI's rules as an older one wrote them, or changed by hand: `init`
@@ -129,28 +148,43 @@ const INSTRUCTIONS_FILE = "CLAUDE.md";
 // The heading that ends a section of the instructions: the next one of its level, 3, or above.
 const NEXT_HEADING = /^#{1,3}[ \t]/m;
 
-// How specs and tickets cite a meta-spec, the version its Release is frozen on; that an agent writes no spec of a
-// Release that isn't frozen, stops a ticket citing another version than the frozen one, never freezes nor unfreezes a
-// Release, and draws a grilling and a meta-spec on the Releases of its Base; how it loads a meta-spec, connects the CLI
-// by `specster login` when it isn't, links the folder again by `specster init` when Specster moved, runs `init` when
-// this section is outdated, creates User Stories in the words of those already there, notes Tasks, archives a Release
-// once delivered, of the version its spec cites, and gives it its Tag.
+// The languages an agent writes its documents in, as Specster names the one set on an account, and as the rules do.
+const DOCUMENTS_LANGUAGES = { fr: "French", en: "English" };
+
+// The rule of the « Meta-specs » section on the documents language.
+function documentsLanguageRule(language) {
+  const name = DOCUMENTS_LANGUAGES[language];
+  return `- Documents language: ${name}. Write in ${name} every document you keep in Specster or on GitHub, and every report a skill makes to the User; in the conversation, answer the User in the language they write in.`;
+}
+
+// In which language the agent writes its documents, the one given, with the wording of what it keeps in both, French
+// between « » and English between “ ”, that of what it only says in English alone, and what the CLI prints in English,
+// as it prints it; how specs and tickets cite a meta-spec, the version its Release is frozen on; that an agent writes no
+// spec of a Release that isn't frozen, stops a ticket citing another version than the frozen one, never freezes nor
+// unfreezes a Release, and draws a grilling and a meta-spec on the Releases of its Base; how it loads a meta-spec,
+// connects the CLI by `specster login` when it isn't, links the folder again by `specster init` when Specster moved, runs
+// `init` when this section is outdated or its language no longer the account's, has the User update a CLI older than
+// this section, creates User Stories in the words of those already there, notes Tasks, archives a Release once delivered,
+// of the version its spec cites, and gives it its Tag.
 const META_SPECS_HEADING = /^### Meta-specs[ \t]*$/m;
-const META_SPECS_SECTION = [
+const metaSpecsSection = (language) => [
   "### Meta-specs",
   "",
-  "A meta-spec is the Spec Version, in Specster, that specifies a Release: a functional spec holding a mockup of each screen it changes. This repo is linked to its Specster Project by `.specster.json`, so `R-n` names a Release there and `US-n` a User Story. The User orders the Releases to come in the Project's Roadmap, and freezes a Release on its page once it is ready to build: Specster then keeps its Current Spec Version and its Base, the Releases above it in the Roadmap that have a meta-spec, each at its Current Spec Version, and marks it « changée depuis » once it no longer is what was frozen. `specster roadmap` prints the Roadmap in its order: the CLI only reads it, and freezes nothing, but for `specster release archive`, which takes a Release out of it and unfreezes it.",
+  "A meta-spec is the Spec Version, in Specster, that specifies a Release: a functional spec holding a mockup of each screen it changes. This repo is linked to its Specster Project by `.specster.json`, so `R-n` names a Release there and `US-n` a User Story. The User orders the Releases to come in the Project's Roadmap, and freezes a Release on its page once it is ready to build: Specster then keeps its Current Spec Version and its Base, the Releases above it in the Roadmap that have a meta-spec, each at its Current Spec Version, and marks it “changed since” once it no longer is what was frozen. `specster roadmap` prints the Roadmap in its order: the CLI only reads it, and freezes nothing, but for `specster release archive`, which takes a Release out of it and unfreezes it.",
   "",
-  "- A spec or ticket written from a meta-spec opens with « Meta-spec : R-n vN. Elle fait foi pour l'apparence et le comportement de ce qu'elle change, l'app réelle pour le reste de chaque écran, sauf les exceptions écrites ici ; ses commandes de démonstration ne font pas partie de la feature. », naming the exact version, the one the Release is frozen on, and lists those exceptions. Each ticket repeats the line, for `/implement` reads the ticket alone.",
-  "- Before implementing a ticket that cites a meta-spec, load that version: `specster load R-n vN`, or `npx --yes github:sebastienpalanicaouden/specster-cli load R-n vN` where `specster` isn't installed. When the CLI isn't connected, connect it as below rather than working from the ticket alone. Older specs and tickets name a User Story instead, which `specster load US-n vN` still reads, through its Release. Then compare the version the ticket cites with the one named by the state `load` writes under the Release's title, such as « Figée le 8 décembre 2026 à 10:05 : v2, sur R-12 v2 »: when the Release is frozen on another version, stop there, implement nothing, and tell the User, naming both versions. Otherwise, frozen on that version, « changée depuis » or not, or not frozen, carry on: a spec already written goes to its end.",
-  "- Write no spec of a Release that isn't frozen. Before writing one, run `specster load R-n`, through `npx` as above, and read the state it writes under the Release's title. Write no spec, and tell the User what to do, when it says « Pas figée · hors de la roadmap »: add it to the Roadmap, then freeze it; « Pas figée »: freeze it; « … · changée depuis »: freeze it again; or when the line under it says « Base pas encore livrée : … »: deliver the Release it names first, or move this one above it in the Roadmap and freeze it again. Only « Figée le … : vN, sur … », with no such line, lets you write the spec, which then cites that vN. When `load` writes no state under the title of a Release in progress, Specster is older than the Roadmap: tell the User it can't say yet whether the Release is frozen, and write the spec only if they ask you to. A Release without a meta-spec is never built: work with no screen to draw is done as a Task, outside any Release. These are rules you follow, not a lock: a spec already written goes to its end, and the User may always write one by hand.",
+  "In this section and in “Sheets”, what the CLI prints is quoted as it prints it, in English for every account. The wording of what you keep in Specster or on GitHub is given in both languages, French between « » and English between “ ”: take, word for word, that of the documents language. The wording of what you only say, such as a question or a proposal, is given in English alone: say it in the documents language, and the rest of the conversation in the language the User writes in. A document already written keeps its language.",
+  "",
+  documentsLanguageRule(language),
+  "- A spec or ticket written from a meta-spec opens with « Meta-spec: R-n vN. Elle fait foi pour l'apparence et le comportement de ce qu'elle change, l'app réelle pour le reste de chaque écran, sauf les exceptions écrites ici ; ses commandes de démonstration ne font pas partie de la feature. » or “Meta-spec: R-n vN. It is authoritative for the look and behavior of what it changes, the real app for the rest of each screen, except for the exceptions written here; its demo controls are not part of the feature.”, naming the exact version, the one the Release is frozen on, and lists those exceptions. Each ticket repeats the line, for `/implement` reads the ticket alone. Its prefix, “Meta-spec: R-n vN”, is the same in both languages; « Meta-spec : R-n vN », with a space before the colon, as older specs and tickets have it, cites a meta-spec just the same.",
+  "- Before implementing a ticket that cites a meta-spec, load that version: `specster load R-n vN`, or `npx --yes github:sebastienpalanicaouden/specster-cli load R-n vN` where `specster` isn't installed. When the CLI isn't connected, connect it as below rather than working from the ticket alone. Older specs and tickets name a User Story instead, which `specster load US-n vN` still reads, through its Release. Then compare the version the ticket cites with the one named by the state `load` writes under the Release's title, such as “Frozen on 8 December 2026 at 10:05: v2, on R-12 v2”: when the Release is frozen on another version, stop there, implement nothing, and tell the User, naming both versions. Otherwise, frozen on that version, “changed since” or not, or not frozen, carry on: a spec already written goes to its end.",
+  "- Write no spec of a Release that isn't frozen. Before writing one, run `specster load R-n`, through `npx` as above, and read the state it writes under the Release's title. Write no spec, and tell the User what to do, when it says “Not frozen · out of the roadmap”: add it to the Roadmap, then freeze it; “Not frozen”: freeze it; “… · changed since”: freeze it again; or when the line under it says “Base not delivered yet: …”: deliver the Release it names first, or move this one above it in the Roadmap and freeze it again. Only “Frozen on …: vN, on …”, with no such line, lets you write the spec, which then cites that vN. When `load` writes no state under the title of a Release in progress, Specster is older than the Roadmap: tell the User it can't say yet whether the Release is frozen, and write the spec only if they ask you to. A Release without a meta-spec is never built: work with no screen to draw is done as a Task, outside any Release. These are rules you follow, not a lock: a spec already written goes to its end, and the User may always write one by hand.",
   "- Never freeze a Release, nor unfreeze one, nor take a frozen Release out of the Roadmap, even when the User asks, through a browser you drive as well: tell them so, as they do it themselves, on the Release's page. The one exception is archiving a Release, once delivered or when the User has you cancel it, which unfreezes it and takes it out of the Roadmap.",
-  "- A grilling and a meta-spec of a Release in the Roadmap start from the app as it will be once the Releases of its Base are delivered. Read them in the « ## Base » section that `specster brief` and `specster load` print, never in your memory nor in the code, where they aren't yet. Of the Releases it names, load the meta-spec of each one that touches the screens of yours, and in doubt load it: `specster spec R-a vN`, the version its line names, which is its Current Spec Version, as `specster spec R-a` prints it. The real app is always read in the code. Under the header of the meta-spec you send, write those you read and those you set aside, such as « Lues : R-12 v2 ; écartées : R-13 v1 », with « aucune » for an empty side; a Base of « l'app réelle » has no such line.",
-  "- When the CLI says it isn't connected, « La CLI n'est pas connectée à … : lancez specster login. », or that its stored token was refused, « Le jeton rangé a été refusé (supprimé ou révoqué) : lancez specster login. », run `specster login` yourself, in the background, through `npx` as above. Give the User the code it prints, and ask them to check it on the page it opens in their browser, or at the address it prints when it opens none, then to click « Autoriser ». Once it prints « Connecté en tant que … », run your command again and carry on; should it exit with 1 instead, give the User its message. When the CLI says Specster moved, « Specster a changé d'adresse : … », run the `specster init` it gives yourself, then `specster login` as just said, giving the User its code and waiting for their « Autoriser », then run your command again; when it gives a new address to use instead, « Utilisez la nouvelle adresse : … », run your command again with that address. When the CLI says « Le jeton de SPECSTER_TOKEN est refusé : retirez-le ou remplacez-le. », ask the User to remove `SPECSTER_TOKEN` or replace its token, in their own terminal rather than in the conversation: it comes before the token `specster login` stores.",
-  "- When a command writes first, on the standard error, « La section « Meta-specs » de CLAUDE.md est plus ancienne que cette CLI : lancez specster init. », its output is whole all the same: run `specster init` yourself, with no address, through `npx --yes github:sebastienpalanicaouden/specster-cli init` even where `specster` is installed, as an installed CLI may be older than the section, which it would replace by its own. It replaces this section and « Fiches » with the CLI's: read them again in CLAUDE.md, as their rules hold from then on, and carry on. Should an installed `specster` still write the warning afterwards, it is the older one: tell the User to update it, and run the CLI through `npx` meanwhile.",
-  "- To create a User Story in the linked Project, or change its sentence, run `specster us create`, or `specster us edit US-n`, with the sentence on its standard input, through `npx` as above. Write the sentence as « En tant que …, je veux …, afin de … », when creating as when editing. When the role, the need or the benefit is missing, ask the User for it rather than inventing it; when all three are there, create or edit without asking for confirmation. Before creating one, run `specster us list` and write the sentence in the words the existing ones use, for the role as for the domain's terms; when one already seems to say the same, name it in one line, such as « US-12 dit déjà : « … ». La créer quand même ? », and create it only once the User says yes.",
-  "- To read the Tasks of the linked Project, run `specster task list`, or `specster task list --done` for those done, through `npx` as above. When the User asks you to note a Task, add it at once with `specster task add`, its text on its standard input. When, while working, you notice something to do outside your current work, propose it in one line, such as « Ajouter la tâche : … ? », and add it only once the User says yes: unlike a User Story, a Task is never added unasked. When you create a User Story from a Task, link them on your own with `specster task link T-n US-n`. Change a Task's text, delete it, mark it done or back to do (`specster task edit T-n`, `task delete T-n`, `task done T-n`, `task undone T-n`) only when the User asks, never on your own.",
-  "- After merging a PR, archive each Release it delivers, without waiting for the deploy tag. The tickets the PR closed name their Releases (« Meta-spec : R-n vN »). A Release is delivered once its spec and every ticket citing « Meta-spec : R-n » are closed (check each citation is R-n itself, not R-n0); while one of them is open, it stays in progress. For each one delivered, add its delivery Note, give « merged » to it and to each of its User Stories, archive it, and tell the User in one line: `specster note add R-n` with the Note on its standard input, then `specster label add R-n merged`, then `specster label add US-n merged` for each of its User Stories, then `specster release archive R-n vN`, vN the version it was built from, the one its spec cites, or the later one its last tickets cite after a group change, through `npx` as above. Only a Release whose state `specster load R-n` writes « Pas figée », with or without « · hors de la roadmap », its spec written before it could be frozen, is archived without a version: `specster release archive R-n`. A Release the User has you cancel is archived without a version nor « merged »: `specster release archive R-n`. If a Label can't be given, for instance because its list has no « merged » Label, archive it all the same and say so in that line. Give no other Label unless the User asks. The Note, in French, on this model:",
+  "- A grilling and a meta-spec of a Release in the Roadmap start from the app as it will be once the Releases of its Base are delivered. Read them in the “## Base” section that `specster brief` and `specster load` print, never in your memory nor in the code, where they aren't yet. Of the Releases it names, load the meta-spec of each one that touches the screens of yours, and in doubt load it: `specster spec R-a vN`, the version its line names, which is its Current Spec Version, as `specster spec R-a` prints it. The real app is always read in the code. Under the header of the meta-spec you send, write those you read and those you set aside, such as « Lues : R-12 v2 ; écartées : R-13 v1 » or “Read: R-12 v2; set aside: R-13 v1”, with « aucune » or “none” for an empty side; a Base of “the real app” has no such line.",
+  "- When the CLI says it isn't connected, “The CLI is not connected to …: run specster login.”, or that its stored token was refused, “The stored token was refused (deleted or revoked): run specster login.”, run `specster login` yourself, in the background, through `npx` as above. Give the User the code it prints, and ask them to check it on the page it opens in their browser, or at the address it prints when it opens none, then to approve it there. Once it prints “Signed in as …”, run your command again and carry on; should it exit with 1 instead, give the User its message. When the CLI says Specster moved, “Specster has moved: …”, run the `specster init` it gives yourself, then `specster login` as just said, giving the User its code and waiting for their approval, then run your command again; when it gives a new address to use instead, “Use the new address: …”, run your command again with that address. When the CLI says “The token of SPECSTER_TOKEN is refused: remove it or replace it.”, ask the User to remove `SPECSTER_TOKEN` or replace its token, in their own terminal rather than in the conversation: it comes before the token `specster login` stores.",
+  "- When a command writes first, on the standard error, “The “Meta-specs” section of CLAUDE.md is older than this CLI: run specster init.”, its output is whole all the same: run `specster init` yourself, with no address, through `npx --yes github:sebastienpalanicaouden/specster-cli init` even where `specster` is installed, as an installed CLI may be older than the section, which it would replace by its own. It replaces this section and “Sheets” with the CLI's, the latter in the place of an older “Fiches”: read them again in CLAUDE.md, as their rules hold from then on, and carry on. An installed `specster` that still writes the warning afterwards, or that writes its own messages or headings in French, whatever the command, is an older one: tell the User to update it, and run the CLI through `npx` meanwhile. When a command writes first “The documents language of CLAUDE.md is no longer your account's: run specster init.”, its output is whole too: run `specster init` the same way, read again what it changed in CLAUDE.md, and carry on, your documents in the language that the line “Documents language” then names.",
+  "- To create a User Story in the linked Project, or change its sentence, run `specster us create`, or `specster us edit US-n`, with the sentence on its standard input, through `npx` as above. Write the sentence as « En tant que …, je veux …, afin de … » or “As a …, I want …, so that …”, when creating as when editing, an edited sentence keeping its language. When the role, the need or the benefit is missing, ask the User for it rather than inventing it; when all three are there, create or edit without asking for confirmation. Before creating one, run `specster us list` and write the sentence in the words the existing ones use, for the role as for the domain's terms; when one already seems to say the same, name it in one line, such as “US-12 already says: “…”. Create it anyway?”, and create it only once the User says yes.",
+  "- To read the Tasks of the linked Project, run `specster task list`, or `specster task list --done` for those done, through `npx` as above. When the User asks you to note a Task, add it at once with `specster task add`, its text on its standard input. When, while working, you notice something to do outside your current work, propose it in one line, such as “Add the task: …?”, and add it only once the User says yes: unlike a User Story, a Task is never added unasked. When you create a User Story from a Task, link them on your own with `specster task link T-n US-n`. Change a Task's text, delete it, mark it done or back to do (`specster task edit T-n`, `task delete T-n`, `task done T-n`, `task undone T-n`) only when the User asks, never on your own.",
+  "- After merging a PR, archive each Release it delivers, without waiting for the deploy tag. The tickets the PR closed name their Releases (“Meta-spec: R-n vN”). A Release is delivered once its spec and every ticket citing “Meta-spec: R-n”, or « Meta-spec : R-n », are closed (check each citation is R-n itself, not R-n0); while one of them is open, it stays in progress. For each one delivered, add its delivery Note, give “merged” to it and to each of its User Stories, archive it, and tell the User in one line: `specster note add R-n` with the Note on its standard input, then `specster label add R-n merged`, then `specster label add US-n merged` for each of its User Stories, then `specster release archive R-n vN`, vN the version it was built from, the one its spec cites, or the later one its last tickets cite after a group change, through `npx` as above. Only a Release whose state `specster load R-n` writes “Not frozen”, with or without “ · out of the roadmap”, its spec written before it could be frozen, is archived without a version: `specster release archive R-n`. A Release the User has you cancel is archived without a version nor “merged”: `specster release archive R-n`. If a Label can't be given, for instance because its list has no “merged” Label, archive it all the same and say so in that line. Give no other Label unless the User asks. The Note, on this model in French:",
   "",
   "  ```",
   "  Livrée par la PR #52 (https://github.com/…/pull/52), squash-mergée en 9b1c2e4, d'après la meta-spec R-3 v2.",
@@ -160,56 +194,67 @@ const META_SPECS_SECTION = [
   "  Reste à faire : rien.",
   "  ```",
   "",
+  "  or on this one in English:",
+  "",
+  "  ```",
+  "  Delivered by PR #52 (https://github.com/…/pull/52), squash-merged as 9b1c2e4, from meta-spec R-3 v2.",
+  "  User Stories: US-2, US-3, US-5.",
+  "  Spec: #49. Tickets: #50, #51.",
+  "  Deviations from the meta-spec: none.",
+  "  Left to do: nothing.",
+  "  ```",
+  "",
   "  Dates may be added where they help; the Tag stays out, as it comes after the deployment. A Note to correct is read with `specster note list R-n` and replaced with `specster note edit R-n <N>`, its number.",
-  "- After a successful deployment, run `specster release tag R-n vX.Y.Z` for each Archived Release with no Tag that has « merged », whatever its case: `specster release list` shows them. A canceled Release has no « merged », so it stays without a Tag.",
+  "- After a successful deployment, run `specster release tag R-n vX.Y.Z` for each Archived Release with no Tag that has “merged”, whatever its case: `specster release list` shows them. A canceled Release has no “merged”, so it stays without a Tag.",
 ].join("\n");
 
-// When an agent creates, changes, reads and links a Sheet, and gives it its Labels.
-const SHEETS_HEADING = /^### Fiches[ \t]*$/m;
+// What a Sheet is and how it is cited, and when an agent creates, changes, reads and links one, and gives it its Labels.
+const SHEETS_HEADING = /^### Sheets[ \t]*$/m;
 const SHEETS_SECTION = [
-  "### Fiches",
+  "### Sheets",
   "",
-  "A Sheet, « Fiche » on screen, is a title and an HTML document that the linked Specster Project keeps outside any Release, such as an audit or a research; `F-n` names one there. Its commands are `specster sheet …`, or `npx --yes github:sebastienpalanicaouden/specster-cli sheet …` where `specster` isn't installed; when the CLI says it isn't connected, or that a token was refused, do as « Meta-specs » says.",
+  "A Sheet is a title and an HTML document that the linked Specster Project keeps outside any Release, such as an audit or a research; `S-n` names one there. What was written when a Sheet was a « Fiche » cites it `F-n`, an alias of `S-n` that the CLI takes too: `F-4` is `S-4`. Leave it as it is there, and write `S-n` yourself. Its commands are `specster sheet …`, or `npx --yes github:sebastienpalanicaouden/specster-cli sheet …` where `specster` isn't installed; when the CLI says it isn't connected, or that a token was refused, do as “Meta-specs” says.",
   "",
-  "- Create a Sheet, or change one, when the User asks: `specster sheet create --title \"<title>\"`, its HTML on the standard input, and `specster sheet edit F-n`, with `--title \"<title>\"` for a new title, an HTML on the standard input for a new HTML, or both. When, while working, you produce something worth keeping as a Sheet, or see one to change, propose it in one line, such as « Enregistrer une Fiche : … ? », and act only once the User says yes.",
+  "- Create a Sheet, or change one, when the User asks: `specster sheet create --title \"<title>\"`, its HTML on the standard input, and `specster sheet edit S-n`, with `--title \"<title>\"` for a new title, an HTML on the standard input for a new HTML, or both. When, while working, you produce something worth keeping as a Sheet, or see one to change, propose it in one line, such as “Save a Sheet: …?”, and act only once the User says yes.",
   "- A Sheet has no versions: `sheet edit` replaces its HTML without a question, and the old one is lost. So before each replacement, even one the User asked for, ask for their agreement in the conversation, recalling that the HTML the Sheet has will be lost. One agreement covers one replacement: ask again for the next. A title changed alone loses nothing, so it takes no such question.",
-  "- Read a Sheet's HTML, with `specster sheet load F-n`, when the User names that Sheet or your work depends on it, and only then; `specster sheet list` prints their titles and their links.",
-  "- When you create a Task or a User Story from a Sheet, link them on your own with `specster sheet link F-n T-n` or `specster sheet link F-n US-n`.",
-  "- Give a Sheet a Label, or take one from it, only when the User asks: `specster label add F-n <label>`, `specster label remove F-n <label>`.",
+  "- Read a Sheet's HTML, with `specster sheet load S-n`, when the User names that Sheet or your work depends on it, and only then: the line “# S-4 · …”, its number and its title, comes on the standard error, apart from the HTML; `specster sheet list` prints their titles and their links.",
+  "- When you create a Task or a User Story from a Sheet, link them on your own with `specster sheet link S-n T-n` or `specster sheet link S-n US-n`.",
+  "- Give a Sheet a Label, or take one from it, only when the User asks: `specster label add S-n <label>`, `specster label remove S-n <label>`.",
   "- Marking a Sheet as a Favorite, archiving it, unarchiving it and deleting it are the User's, on its page: when asked for one, say so.",
 ].join("\n");
 
-// The sections `init` writes, in this order, each with the name it says and the heading of the section it goes right
-// after when it is missing: none for « Meta-specs », which then goes at the end of the file.
+// What the section on the Sheets was called when a Sheet was a « Fiche », as a CLI from then wrote it.
+const FORMER_SHEETS = { name: "Fiches", heading: /^### Fiches[ \t]*$/m };
+
+// The sections `init` writes, in this order, each with the name it says, its text for a documents language, which
+// « Sheets » doesn't depend on, the heading of the section it goes right after when it is missing, none for
+// « Meta-specs », which then goes at the end of the file, and the section of another name it takes the place of, if any.
 const INSTRUCTION_SECTIONS = [
-  { name: "Meta-specs", heading: META_SPECS_HEADING, text: META_SPECS_SECTION, after: null },
-  { name: "Fiches", heading: SHEETS_HEADING, text: SHEETS_SECTION, after: META_SPECS_HEADING },
+  { name: "Meta-specs", heading: META_SPECS_HEADING, textIn: metaSpecsSection, after: null, former: null },
+  {
+    name: "Sheets",
+    heading: SHEETS_HEADING,
+    textIn: () => SHEETS_SECTION,
+    after: META_SPECS_HEADING,
+    former: FORMER_SHEETS,
+  },
 ];
 
 // What `load`, `brief`, `roadmap` and `spec` write first, on the standard error, when the « Meta-specs » section of the
 // linked folder's CLAUDE.md differs from this CLI's, for the agent to run `init`.
-const OUTDATED_INSTRUCTIONS =
-  "La section « Meta-specs » de CLAUDE.md est plus ancienne que cette CLI : lancez specster init.";
+const OUTDATED_INSTRUCTIONS = "The “Meta-specs” section of CLAUDE.md is older than this CLI: run specster init.";
+
+// What they write there when that section is this CLI's, in another documents language than the account's.
+const OUTDATED_DOCUMENTS_LANGUAGE =
+  "The documents language of CLAUDE.md is no longer your account's: run specster init.";
 
 // How a Sheet's HTML is sent, kept byte for byte.
 const HTML = "text/html; charset=utf-8";
 
-// The colors of Labels, in French. A key missing here, from a Specster newer than the CLI, is shown as it is.
-const COLOR_NAMES = new Map([
-  ["gray", "gris"],
-  ["red", "rouge"],
-  ["orange", "orange"],
-  ["yellow", "jaune"],
-  ["green", "vert"],
-  ["blue", "bleu"],
-  ["purple", "violet"],
-  ["pink", "rose"],
-]);
-
 // What a command says when Specster refuses its token, by where the token comes from.
 const TOKEN_REFUSED = {
-  SPECSTER_TOKEN: "Le jeton de SPECSTER_TOKEN est refusé : retirez-le ou remplacez-le.",
-  stored: "Le jeton rangé a été refusé (supprimé ou révoqué) : lancez specster login.",
+  SPECSTER_TOKEN: "The token of SPECSTER_TOKEN is refused: remove it or replace it.",
+  stored: "The stored token was refused (deleted or revoked): run specster login.",
 };
 
 // A message for the User, printed as it is, without a stack trace.
@@ -303,7 +348,7 @@ async function login(args) {
   const stored = store.token(address);
   const account = stored && (await accountOf(address, stored));
   if (account) {
-    console.log(`Déjà connecté en tant que ${account.email} sur ${address}.`);
+    console.log(`Already signed in as ${account.email} on ${address}.`);
     return;
   }
   const requested = await request(address, "/api/cli-login", {
@@ -313,9 +358,10 @@ async function login(args) {
   });
   const page = `${address}/cli?code=${encodeURIComponent(requested.userCode)}`;
   const opened = !noBrowser && (await openedInBrowser(page));
-  console.log(opened ? `Ouverture du navigateur sur ${page}` : `Ouvrez ${page} dans votre navigateur.`);
-  console.log(`Vérifiez que la page affiche le code ${requested.userCode}, puis cliquez « Autoriser ».`);
-  console.log("En attente de votre autorisation (10 minutes au plus)…");
+  console.log(opened ? `Opening the browser on ${page}` : `Open ${page} in your browser.`);
+  // Without naming the page's button, which is in the language of the account.
+  console.log(`Check that the page shows the code ${requested.userCode}, then approve it there.`);
+  console.log("Waiting for your approval (10 minutes at most)…");
   const { token, email } = await approvedToken(address, requested);
   try {
     store.store(address, token);
@@ -328,7 +374,7 @@ async function login(args) {
   }
   // A folder ends the line without a period, which would read as part of its path.
   const end = store.place.endsWith("/") ? "" : ".";
-  console.log(`Connecté en tant que ${email} sur ${address}. Jeton rangé dans ${store.place}${end}`);
+  console.log(`Signed in as ${email} on ${address}. Token stored in ${store.place}${end}`);
 }
 
 // Says whose account the CLI is connected with at the address given, or else of the folder's Project, by the token any
@@ -338,8 +384,8 @@ async function status(args) {
   const address = specsterAddress(args);
   const sent = commandToken(address);
   const { email } = await api(address, "/api/personal-token", {}, sent);
-  const from = sent.from === "SPECSTER_TOKEN" ? "de SPECSTER_TOKEN" : `rangé dans ${tokenStore().place}`;
-  console.log(`Connecté en tant que ${email} sur ${address}, avec le jeton ${from}.`);
+  const from = sent.from === "SPECSTER_TOKEN" ? "of SPECSTER_TOKEN" : `stored in ${tokenStore().place}`;
+  console.log(`Signed in as ${email} on ${address}, with the token ${from}.`);
 }
 
 // Revokes the token stored for the address given, or else of the folder's Project, then erases it from the machine,
@@ -353,11 +399,11 @@ async function logout(args) {
   if (token) {
     await revoke(address, token);
     store.erase(address);
-    console.log(`Déconnecté de ${address} : le jeton est révoqué et effacé de cette machine.`);
+    console.log(`Signed out of ${address}: the token is revoked and erased from this machine.`);
   } else {
-    console.log(`Aucun jeton rangé pour ${address}.`);
+    console.log(`No token stored for ${address}.`);
   }
-  if (process.env.SPECSTER_TOKEN) console.log("SPECSTER_TOKEN reste défini : retirez-le vous-même.");
+  if (process.env.SPECSTER_TOKEN) console.log("SPECSTER_TOKEN is still set: remove it yourself.");
 }
 
 // The address of Specster that login, status and logout connect to, by its origin: the one given, or else that of the
@@ -372,7 +418,7 @@ function specsterAddress(args) {
   }
   const given = args.length === 1 && URL.canParse(args[0]) ? new URL(args[0]) : null;
   if (!given || (given.protocol !== "https:" && given.protocol !== "http:")) {
-    throw new UserError(`Donnez l'adresse de Specster, comme https://specster.dev.\n\n${USAGE}`);
+    throw new UserError(`Give the address of Specster, such as https://specster.dev.\n\n${USAGE}`);
   }
   return notedAs(given.origin, { address: args[0] });
 }
@@ -420,7 +466,7 @@ async function approvedToken(address, { deviceCode, expiresIn, interval }) {
   for (let wait = interval * 1000; ; ) {
     if (Date.now() + wait > deadline) {
       await sleep(Math.max(0, deadline - Date.now()));
-      throw new UserError("Le code a expiré : relancez specster login.");
+      throw new UserError("The code has expired: run specster login again.");
     }
     await sleep(wait);
     const answer = await request(address, "/api/cli-login/token", {
@@ -434,50 +480,117 @@ async function approvedToken(address, { deviceCode, expiresIn, interval }) {
 }
 
 // Writes the folder's link to the Project whose address the User copied from their browser, or, given none in a linked
-// folder, keeps the link it has, as an agent does on the warning that its CLAUDE.md is older than the CLI; then writes
-// the « Meta-specs » and « Fiches » sections of the CLAUDE.md beside that link, and says what it did to each. Without
-// an address outside a linked folder, it is refused, as an address that names no Project is.
+// folder, keeps the link it has, as an agent does on the warning that its CLAUDE.md is older than the CLI, or in
+// another language than the account's; then writes the « Meta-specs » and « Sheets » sections of the CLAUDE.md beside
+// that link, and says what it did to each, then, last, the documents language written: the account's, or, when Specster
+// can't say it, as before `login`, the one already there, or else English, with the reason. Without an address outside a
+// linked folder, it is refused, as an address that names no Project is.
 async function init([address]) {
   const link = address === undefined ? folderLink() : linkThisFolder(address);
-  if (!link) throw new UserError(`Donnez l'adresse du projet, copiée dans le navigateur.\n\n${USAGE}`);
-  console.log(`Ce dossier est relié au projet ${link.project} de ${link.url}.`);
-  for (const line of writeInstructionSections(path.join(link.folder, INSTRUCTIONS_FILE))) console.log(line);
+  if (!link) throw new UserError(`Give the Project's address, copied from the browser.\n\n${USAGE}`);
+  console.log(`This folder is linked to project ${link.project} of ${link.url}.`);
+  notedAs(link.url, address === undefined ? { project: link.project } : { address });
+  const { language: ofAccount, unknown } = await accountLanguage(link.url);
+  const file = path.join(link.folder, INSTRUCTIONS_FILE);
+  const kept = documentsLanguageIn(sectionOf(file, META_SPECS_HEADING)?.text ?? "");
+  const language = ofAccount ?? kept ?? "en";
+  for (const line of writeInstructionSections(file, language)) console.log(line);
+  const why = ofAccount ? "as set on your account." : `${kept ? "kept" : "by default"}: ${unknown}`;
+  console.log(`Documents language: ${DOCUMENTS_LANGUAGES[language]}, ${why}`);
 }
 
-// Links the current folder to the Project at this address, writing its .specster.json in place of any it had, and gives
-// that link. Writes nothing, and gives null, for an address that names no Project.
+// The language of the account whose token a command would send to Specster at this address, `language`, `fr` or `en`,
+// or why it can't be known, `unknown`, as `init` says it: no token or one refused, which both are the CLI not
+// connected, a Specster that doesn't say it, older than the CLI, or whatever else would stop a command, such as a
+// Specster out of reach, or another site's page answering in its place. It never stops one itself.
+async function accountLanguage(url) {
+  try {
+    const sent = commandToken(url);
+    const account = sent && (await accountOf(url, sent.token));
+    if (!account) return { unknown: "the CLI is not connected." };
+    if (Object.hasOwn(DOCUMENTS_LANGUAGES, account.language ?? "")) return { language: account.language };
+    return { unknown: `Specster, at ${url}, is older than the CLI.` };
+  } catch (error) {
+    if (error instanceof UserError) return { unknown: error.message };
+    return { unknown: `Specster does not answer at ${url}: ${error.message}` };
+  }
+}
+
+// The documents language that the rule of this section on it names, the first one should it have two, even as another
+// CLI words the rest; undefined without such a rule.
+function documentsLanguageIn(text) {
+  const name = /^- Documents language: (\w+)\./m.exec(text)?.[1];
+  return Object.keys(DOCUMENTS_LANGUAGES).find((language) => DOCUMENTS_LANGUAGES[language] === name);
+}
+
+// Links the current folder to the Project at this address, in English or in French, writing its .specster.json in place
+// of any it had, and gives that link. Writes nothing, and gives null, for an address that names no Project.
 function linkThisFolder(address) {
-  const match = /^(https?:\/\/[^/]+)\/projets\/([0-9a-f-]{36})(?:\/|$)/i.exec(address);
+  const match = new RegExp(`^${PROJECT_ADDRESS}(?:/|$)`, "i").exec(address);
   if (!match) return null;
   const [, url, project] = match;
   writeFileSync(CONFIG_FILE, `${JSON.stringify({ url, project }, null, 2)}\n`);
   return { url, project, folder: process.cwd() };
 }
 
-// Writes in this CLAUDE.md, created if missing, each of the two sections as this CLI has it, and gives a line for each
-// one it wrote. A section whose heading the file lacks is added: « Meta-specs » at its end, as a User pasting it would,
-// then « Fiches » right after the « Meta-specs » section, that is before the next heading of that level or above, or
-// at the end without one. A section that differs from this CLI's is replaced, from its heading to the next heading of
-// its level or above, or to the end of the file, without the blank lines that part it from what follows, which stay,
-// whatever a project added to it by hand. A section the same as this CLI's is left as it is. The rest of the file stays
-// byte for byte, and the file isn't written at all when nothing changes in it.
-function writeInstructionSections(file) {
+// Writes in this CLAUDE.md, created if missing, each of the two sections as this CLI has it in this documents language,
+// and gives a line for each one it added or replaced. A section whose heading the file lacks is added: « Meta-specs »
+// at its end, as a User pasting it would, then « Sheets » right after the « Meta-specs » section, that is before the
+// next heading of that level or above, or at the end without one. A section that differs from this CLI's is replaced,
+// from its heading to the next heading of its level or above, or to the end of the file, without the blank lines that
+// part it from what follows, which stay, whatever a project added to it by hand. « Fiches », the section « Sheets »
+// takes the place of, is replaced by it so, where it is. In a file that has both, as an older CLI run after this one
+// leaves it, « Fiches » goes, with those blank lines, which the same line says, and « Sheets » stays where it is, as
+// any section, with a line of its own if it is replaced. In a section the same as this CLI's but for its documents
+// language, the rule on that language alone changes, for which no line is given, and a section the same is left as it
+// is. The rest of the file stays byte for byte, and the file isn't written at all when nothing changes in it.
+function writeInstructionSections(file, language) {
   const before = existsSync(file) ? readFileSync(file, "utf8") : "";
   let instructions = before;
   const written = [];
-  for (const { name, heading, text, after } of INSTRUCTION_SECTIONS) {
+  for (const { name, heading, textIn, after, former } of INSTRUCTION_SECTIONS) {
+    const formerSection = former && sectionIn(instructions, former.heading);
+    if (formerSection) {
+      const fromThere =
+        sectionIn(instructions, heading) === null
+          ? textIn(language) + instructions.slice(formerSection.end)
+          : instructions.slice(formerSection.until);
+      instructions = instructions.slice(0, formerSection.start) + fromThere;
+      written.push(`The “${name}” section of ${INSTRUCTIONS_FILE} replaces its “${former.name}” section.`);
+    }
     const section = sectionIn(instructions, heading);
     if (section === null) {
       const at = after === null ? instructions.length : sectionIn(instructions, after).until;
-      instructions = withSection(instructions, at, text);
-      written.push(`La section « ${name} » est ajoutée à ${INSTRUCTIONS_FILE}.`);
-    } else if (section.text !== text) {
-      instructions = `${instructions.slice(0, section.start)}${text}${instructions.slice(section.end)}`;
-      written.push(`La section « ${name} » de ${INSTRUCTIONS_FILE} est remplacée par celle de cette CLI.`);
+      instructions = withSection(instructions, at, textIn(language));
+      written.push(`The “${name}” section is added to ${INSTRUCTIONS_FILE}.`);
+      continue;
     }
+    const ownLanguage = languageAsWritten(section.text, textIn);
+    let upToDate;
+    if (ownLanguage === undefined) {
+      upToDate = textIn(language);
+      written.push(`The “${name}” section of ${INSTRUCTIONS_FILE} is replaced by this CLI's.`);
+    } else {
+      // As it is in the file, its line endings included. « Sheets » has no such rule, so nothing changes in it.
+      const own = instructions.slice(section.start, section.end);
+      upToDate = own.replace(documentsLanguageRule(ownLanguage), documentsLanguageRule(language));
+    }
+    instructions = `${instructions.slice(0, section.start)}${upToDate}${instructions.slice(section.end)}`;
   }
   if (instructions !== before) writeFileSync(file, instructions);
   return written;
+}
+
+// The documents language in which this CLI, by `textIn`, writes a section word for word as this one, either of them for
+// « Sheets », which names none; undefined for a section that differs from this CLI's in both, which is outdated, such
+// as one without the rule on that language.
+function languageAsWritten(text, textIn) {
+  return Object.keys(DOCUMENTS_LANGUAGES).find((language) => textIn(language) === text);
+}
+
+// The section under this heading in this CLAUDE.md, as `sectionIn` gives it, null without that file too.
+function sectionOf(file, heading) {
+  return existsSync(file) ? sectionIn(readFileSync(file, "utf8"), heading) : null;
 }
 
 // Where the section under this heading lies in the instructions, which `init` and the warning of an outdated section
@@ -497,15 +610,22 @@ function sectionIn(instructions, heading) {
 }
 
 // Writes on the standard error, before anything the command prints, that the « Meta-specs » section of the CLAUDE.md
-// beside the folder's link to a Project differs from this CLI's, as `init` compares it: an agent then runs `init`. It
-// refuses nothing. Nothing is compared without that file, or without that section in it, nor for a command given an
-// address, which no folder's link names.
-function warnOfOutdatedInstructions(linkedFolder) {
+// beside the folder's link to a Project, at this address of Specster, differs from this CLI's, as `init` compares it,
+// or, being the same, that its documents language isn't the account's, which it asks Specster for: an agent then runs
+// `init`. It refuses nothing, and says nothing when the account's language can't be known: without a token, for one, the
+// command then says so itself. Nothing is compared without that file, or without that section in it, nor for a command
+// given an address, which no folder's link names.
+async function warnOfOutdatedInstructions(url, linkedFolder) {
   if (linkedFolder === undefined) return;
-  const file = path.join(linkedFolder, INSTRUCTIONS_FILE);
-  if (!existsSync(file)) return;
-  const section = sectionIn(readFileSync(file, "utf8"), META_SPECS_HEADING);
-  if (section !== null && section.text !== META_SPECS_SECTION) console.error(OUTDATED_INSTRUCTIONS);
+  const section = sectionOf(path.join(linkedFolder, INSTRUCTIONS_FILE), META_SPECS_HEADING);
+  if (section === null) return;
+  const written = languageAsWritten(section.text, metaSpecsSection);
+  if (written === undefined) {
+    console.error(OUTDATED_INSTRUCTIONS);
+    return;
+  }
+  const { language } = await accountLanguage(url);
+  if (language !== undefined && language !== written) console.error(OUTDATED_DOCUMENTS_LANGUAGE);
 }
 
 // The instructions with the section put in at this place, a blank line parting it from what comes before it, and from
@@ -518,19 +638,19 @@ function withSection(instructions, at, section) {
 }
 
 // All the linked Project's User Stories, archived ones included, in the order of their numbers, for an agent to read
-// before writing a new one: « US-3 · archivée · » or « US-3 · », then its sentence as written, line breaks included, and
-// a blank line between two, so that each one's end shows. Without any, the page's message.
+// before writing a new one: « US-3 · archived · » or « US-3 · », then its sentence as written, line breaks included, and
+// a blank line between two, so that each one's end shows. Without any, it says so.
 async function listUserStories(args) {
   if (args.length > 0) throw new UserError(USAGE);
   const { url, project } = linkedProject();
-  const { userStories } = await api(url, `/api/projets/${project}/us`);
+  const { userStories } = await api(url, `/api/projects/${project}/us`);
   if (userStories.length === 0) {
-    console.log("Ce projet n'a pas encore de User Story.");
+    console.log("This Project has no User Story yet.");
     return;
   }
   console.log(
     userStories
-      .map(({ number, sentence, archivedAt }) => [`US-${number}`, ...(archivedAt ? ["archivée"] : []), sentence].join(" · "))
+      .map(({ number, sentence, archivedAt }) => [`US-${number}`, ...(archivedAt ? ["archived"] : []), sentence].join(" · "))
       .join("\n\n"),
   );
 }
@@ -540,8 +660,8 @@ async function listUserStories(args) {
 async function createUserStory(args) {
   refuseSentenceAsArgument(args);
   const { url, project } = linkedProject();
-  const created = await api(url, `/api/projets/${project}/us`, { method: "POST", ...(await plainTextInput()) });
-  console.log(`US-${created.number} créée : « ${created.sentence} ».`);
+  const created = await api(url, `/api/projects/${project}/us`, { method: "POST", ...(await plainTextInput()) });
+  console.log(`US-${created.number} created: “${created.sentence}”.`);
 }
 
 // Replaces the User Story's sentence with what comes on the standard input. Asking again changes nothing.
@@ -549,29 +669,29 @@ async function editUserStory([reference, ...others]) {
   const userStory = userStoryAt(reference);
   refuseSentenceAsArgument(others);
   await api(userStory.url, `${userStory.path}/sentence`, { method: "PUT", ...(await plainTextInput()) });
-  console.log(`${userStory.name} modifiée.`);
+  console.log(`${userStory.name} edited.`);
 }
 
 // A sentence given as an argument, as `release create` takes its title, would be lost in silence: Specster would refuse
 // the empty standard input as an empty sentence, or a terminal would wait for one.
 function refuseSentenceAsArgument(args) {
   if (args.length > 0) {
-    throw new UserError(`Donnez la phrase de la User Story sur l'entrée standard, pas en argument.\n\n${USAGE}`);
+    throw new UserError(`Give the User Story's sentence on the standard input, not as an argument.\n\n${USAGE}`);
   }
 }
 
 // The linked Project's Releases, the most recent first, one line each.
 async function listReleases() {
   const { url, project } = linkedProject();
-  const { releases } = await api(url, `/api/projets/${project}/releases`);
+  const { releases } = await api(url, `/api/projects/${project}/releases`);
   if (releases.length === 0) {
-    console.log("Ce projet n'a pas encore de Release.");
+    console.log("This Project has no Release yet.");
     return;
   }
   console.log(
     releases
       .map(({ number, title, tag, archivedAt, userStories, labels }) => {
-        const archived = archivedAt ? ["archivée"] : [];
+        const archived = archivedAt ? ["archived"] : [];
         const tagged = tag ? [`tag ${tag}`] : [];
         const labelled = labels.length > 0 ? [labels.join(", ")] : [];
         return [`R-${number}`, title, ...archived, ...tagged, groupList(userStories), ...labelled].join(" · ");
@@ -581,19 +701,20 @@ async function listReleases() {
 }
 
 // The linked Project's Roadmap, its Releases in progress in the order the User will build them, one line each, such as
-// « 1 · R-12 · Réservations en ligne · meta-spec v2 figée · US-12, US-14 »: its rank, its number, its title, its stage
-// in the words of its badge on Specster's « Roadmap » page, which Specster writes, « brief » where that page shows none,
+// « 1 · R-12 · Réservations en ligne · meta-spec v2 frozen · US-12, US-14 »: its rank, its number, its title, its stage
+// in the words its badge has in English on the Roadmap page, as Specster sends it, « brief » where that page shows none,
 // and its User Stories. Neither its delivered Releases nor those out of it. Without any, its own message. It only reads:
 // no command puts a Release in the Roadmap, takes one out, moves, freezes or unfreezes one, which the User does on
 // Specster's pages. Against a Specster older than the Roadmap, which doesn't serve its path, it says Specster is older
-// than the CLI, as any command newer than Specster does. It first warns of a CLAUDE.md older than the CLI.
+// than the CLI, as any command newer than Specster does. It first warns of a CLAUDE.md older than the CLI, or in another
+// documents language than the account's.
 async function roadmap(args) {
   if (args.length > 0) throw new UserError(USAGE);
   const { url, project, folder } = linkedProject();
-  warnOfOutdatedInstructions(folder);
-  const { releases } = await api(url, `/api/projets/${project}/roadmap`);
+  await warnOfOutdatedInstructions(url, folder);
+  const { releases } = await api(url, `/api/projects/${project}/roadmap`);
   if (releases.length === 0) {
-    console.log("La roadmap de ce projet est vide.");
+    console.log("This Project's roadmap is empty.");
     return;
   }
   console.log(
@@ -606,9 +727,9 @@ async function roadmap(args) {
 }
 
 // A Release's User Stories, by their numbers, as `release list` and `roadmap` write them in its line, and `load` and
-// `brief` in its line of a Base: « US-12, US-14 », or « aucune User Story » for an empty one.
+// `brief` in its line of a Base: « US-12, US-14 », or « no User Story » for an empty one.
 function groupList(numbers) {
-  return numbers.map((number) => `US-${number}`).join(", ") || "aucune User Story";
+  return numbers.map((number) => `US-${number}`).join(", ") || "no User Story";
 }
 
 // Creates a Release in the linked Project, then adds the User Stories named, in a second request: when they are refused,
@@ -616,9 +737,9 @@ function groupList(numbers) {
 async function createRelease([title = "", ...references]) {
   const numbers = references.length > 0 ? userStoryNumbers(references) : [];
   const { url, project } = linkedProject();
-  const releases = `/api/projets/${project}/releases`;
+  const releases = `/api/projects/${project}/releases`;
   const created = await api(url, releases, { method: "POST", body: JSON.stringify({ title }), contentType: "application/json" });
-  console.log(`R-${created.number} créée : « ${created.title} ».`);
+  console.log(`R-${created.number} created: “${created.title}”.`);
   if (numbers.length > 0) {
     await changeGroup({ name: `R-${created.number}`, url, path: `${releases}/${created.number}` }, "add", numbers);
   }
@@ -646,8 +767,8 @@ async function changeGroup(release, change, numbers) {
   });
   const said =
     change === "add"
-      ? (name, changed) => (changed ? `${name} ajoutée à ${release.name}.` : `${name} était déjà dans ${release.name}.`)
-      : (name, changed) => (changed ? `${name} retirée de ${release.name}.` : `${name} n'était pas dans ${release.name}.`);
+      ? (name, changed) => (changed ? `${name} added to ${release.name}.` : `${name} was already in ${release.name}.`)
+      : (name, changed) => (changed ? `${name} removed from ${release.name}.` : `${name} was not in ${release.name}.`);
   console.log(userStories.map(({ number, changed }) => said(`US-${number}`, changed)).join("\n"));
   if (groupChange) console.log(groupChange);
 }
@@ -657,14 +778,14 @@ async function changeGroup(release, change, numbers) {
 async function tagRelease([reference, text, ...others]) {
   const release = releaseAt(reference);
   if (text === undefined || others.length > 0) {
-    throw new UserError(`Donnez le texte du tag, comme v1.9.0, ou "" pour le retirer.\n\n${USAGE}`);
+    throw new UserError(`Give the tag's text, such as v1.9.0, or "" to remove it.\n\n${USAGE}`);
   }
   const { tag } = await api(release.url, `${release.path}/tag`, {
     method: "PUT",
     body: text,
     contentType: "text/plain; charset=utf-8",
   });
-  console.log(tag === null ? `Tag de ${release.name} retiré.` : `Tag de ${release.name} : ${tag}.`);
+  console.log(tag === null ? `Tag of ${release.name} removed.` : `Tag of ${release.name}: ${tag}.`);
 }
 
 // Archives the Release with its User Stories, delivered of the Spec Version vN, when given, which it must have: one it
@@ -679,9 +800,9 @@ async function archiveRelease([reference, version]) {
     method: "PUT",
     ...(given !== null && { body: JSON.stringify({ version: given }), contentType: "application/json" }),
   });
-  const noted = given !== null && deliveredVersion === given ? ` de sa v${given}` : "";
+  const noted = given !== null && deliveredVersion === given ? ` from its v${given}` : "";
   console.log(
-    changed ? `${release.name} archivée${noted}${withUserStories(userStories)}.` : `${release.name} était déjà archivée.`,
+    changed ? `${release.name} archived${noted}${withUserStories(userStories)}.` : `${release.name} was already archived.`,
   );
 }
 
@@ -690,21 +811,21 @@ async function unarchiveRelease([reference]) {
   const release = releaseAt(reference);
   const { changed, userStories } = await api(release.url, `${release.path}/archive`, { method: "DELETE" });
   console.log(
-    changed ? `${release.name} désarchivée${withUserStories(userStories)}.` : `${release.name} n'était pas archivée.`,
+    changed ? `${release.name} unarchived${withUserStories(userStories)}.` : `${release.name} was not archived.`,
   );
 }
 
-// What follows the Release in a sentence, such as « , avec US-2, US-3 et US-5 », and nothing for an empty one.
+// What follows the Release in a sentence, such as « , with US-2, US-3 and US-5 », and nothing for an empty one.
 function withUserStories(numbers) {
   if (numbers.length === 0) return "";
-  return `, avec ${new Intl.ListFormat("fr").format(numbers.map((number) => `US-${number}`))}`;
+  return `, with ${new Intl.ListFormat(LOCALE).format(numbers.map((number) => `US-${number}`))}`;
 }
 
 // The numbers of the User Stories a change of a group names, all of them by US-n: the Release says which Project.
 function userStoryNumbers(references) {
   const numbers = references.map((reference) => /^US-([1-9][0-9]*)$/i.exec(reference)?.[1]);
   if (numbers.length === 0 || numbers.includes(undefined)) {
-    throw new UserError(`Désignez les User Stories par US-n.\n\n${USAGE}`);
+    throw new UserError(`Name the User Stories by US-n.\n\n${USAGE}`);
   }
   return numbers.map(Number);
 }
@@ -714,7 +835,7 @@ function userStoryNumbers(references) {
 async function addInterviewEntry([reference]) {
   const target = namedUserStory(reference) ?? releaseAt(reference);
   await api(target.url, `${target.path}/interview`, { method: "POST", ...(await plainTextInput()) });
-  console.log(`Ajout enregistré dans l'interview de ${target.name}.`);
+  console.log(`Entry saved to the interview of ${target.name}.`);
 }
 
 // Adds what comes on the standard input, HTML kept byte for byte, as the Release's next Spec Version. A User Story named
@@ -726,23 +847,23 @@ async function addSpecVersion([reference]) {
     body: await standardInput(),
     contentType: "text/html; charset=utf-8",
   });
-  console.log(`${target.name} v${number} ajoutée : c'est la Version courante.`);
+  console.log(`${target.name} v${number} added: it is the Current Spec Version.`);
 }
 
 // Adds what comes on the standard input, word for word, as the next Note of the User Story or the Release.
 async function addNote([reference]) {
   const target = userStoryOrReleaseAt(reference);
   const { number } = await api(target.url, `${target.path}/notes`, { method: "POST", ...(await plainTextInput()) });
-  console.log(`Note ${number} ajoutée à ${target.name}.`);
+  console.log(`Note ${number} added to ${target.name}.`);
 }
 
 // Replaces the text of the Note of the User Story or the Release, named by its number, with what comes on the standard
 // input.
 async function editNote([reference, number]) {
   const target = userStoryOrReleaseAt(reference);
-  if (!/^[1-9][0-9]*$/.test(number ?? "")) throw new UserError(`Désignez la note par son numéro, comme 2.\n\n${USAGE}`);
+  if (!/^[1-9][0-9]*$/.test(number ?? "")) throw new UserError(`Name the Note by its number, such as 2.\n\n${USAGE}`);
   await api(target.url, `${target.path}/notes/${number}`, { method: "PUT", ...(await plainTextInput()) });
-  console.log(`Note ${number} de ${target.name} modifiée.`);
+  console.log(`Note ${number} of ${target.name} edited.`);
 }
 
 // The Notes of the User Story or the Release, oldest first, in Markdown: each under its number and dates, such as
@@ -751,13 +872,13 @@ async function listNotes([reference]) {
   const target = userStoryOrReleaseAt(reference);
   const { notes } = await api(target.url, `${target.path}/notes`);
   if (notes.length === 0) {
-    console.log(`Cette ${namesRelease(reference) ? "Release" : "User Story"} n'a pas encore de note.`);
+    console.log(`This ${namesRelease(reference) ? "Release" : "User Story"} has no Note yet.`);
     return;
   }
   const listed = notes.map(({ number, text, createdAt, editedAt }) => {
-    const edited = editedAt ? ` (modifiée le ${DATE_FORMAT.format(new Date(editedAt))})` : "";
+    const edited = editedAt ? ` (edited on ${DATE_FORMAT.format(new Date(editedAt))})` : "";
     // Without the line break a heredoc ends with, which would double the blank line before the next Note.
-    return `### Note ${number} · ajoutée le ${DATE_FORMAT.format(new Date(createdAt))}${edited}\n\n${text.replace(/\n+$/, "")}`;
+    return `### Note ${number} · added on ${DATE_FORMAT.format(new Date(createdAt))}${edited}\n\n${text.replace(/\n+$/, "")}`;
   });
   console.log(listed.join("\n\n"));
 }
@@ -767,19 +888,19 @@ async function listNotes([reference]) {
 async function listLabels() {
   const { url, project } = linkedProject();
   const [ofUserStories, ofReleases, ofSheets] = await Promise.all([
-    api(url, `/api/projets/${project}/labels`),
-    api(url, `/api/projets/${project}/releases/labels`),
-    api(url, `/api/projets/${project}/fiches/labels`, { ifNotFound: null }),
+    api(url, `/api/projects/${project}/labels`),
+    api(url, `/api/projects/${project}/releases/labels`),
+    api(url, `/api/projects/${project}/sheets/labels`, { ifNotFound: null }),
   ]);
   const lines = (labels) =>
-    labels.length > 0 ? labels.map(({ name, color }) => `${name} · ${COLOR_NAMES.get(color) ?? color}`) : ["Aucun Label."];
+    labels.length > 0 ? labels.map(({ name, color }) => `${name} · ${color}`) : ["No Label."];
   console.log(
     [
-      "Labels des User Stories :",
+      "User Story Labels:",
       ...lines(ofUserStories.labels),
-      "Labels des Releases :",
+      "Release Labels:",
       ...lines(ofReleases.labels),
-      ...(ofSheets ? ["Labels des fiches :", ...lines(ofSheets.labels)] : []),
+      ...(ofSheets ? ["Sheet Labels:", ...lines(ofSheets.labels)] : []),
     ].join("\n"),
   );
 }
@@ -788,21 +909,21 @@ async function listLabels() {
 // changes nothing.
 async function addLabels(args) {
   await changeLabels("add", args, (targetName, name, changed) =>
-    changed ? `Label « ${name} » ajouté à ${targetName}.` : `${targetName} avait déjà le Label « ${name} ».`,
+    changed ? `Label “${name}” added to ${targetName}.` : `${targetName} already had the Label “${name}”.`,
   );
 }
 
 // Takes the named Labels off the User Story, the Release or the Sheet. Asking again changes nothing.
 async function removeLabels(args) {
   await changeLabels("remove", args, (targetName, name, changed) =>
-    changed ? `Label « ${name} » retiré de ${targetName}.` : `${targetName} n'avait pas le Label « ${name} ».`,
+    changed ? `Label “${name}” removed from ${targetName}.` : `${targetName} did not have the Label “${name}”.`,
   );
 }
 
 // One request for all the names, so that an unknown one changes nothing for the others. One line for each Label.
 async function changeLabels(change, [reference, ...names], lineFor) {
   const target = labelTargetAt(reference);
-  if (names.length === 0) throw new UserError(`Donnez au moins un nom de Label, comme merged.\n\n${USAGE}`);
+  if (names.length === 0) throw new UserError(`Give at least one Label name, such as merged.\n\n${USAGE}`);
   const { labels } = await api(target.url, `${target.path}/labels`, {
     method: "PATCH",
     body: JSON.stringify({ [change]: names }),
@@ -815,28 +936,28 @@ async function changeLabels(change, [reference, ...names], lineFor) {
 async function archive([reference]) {
   const userStory = userStoryAt(reference);
   const { changed } = await api(userStory.url, `${userStory.path}/archive`, { method: "PUT" });
-  console.log(changed ? `${userStory.name} archivée.` : `${userStory.name} était déjà archivée.`);
+  console.log(changed ? `${userStory.name} archived.` : `${userStory.name} was already archived.`);
 }
 
 // Unarchives the User Story, which goes back to its place in its Project's list. Asking again changes nothing.
 async function unarchive([reference]) {
   const userStory = userStoryAt(reference);
   const { changed } = await api(userStory.url, `${userStory.path}/archive`, { method: "DELETE" });
-  console.log(changed ? `${userStory.name} désarchivée.` : `${userStory.name} n'était pas archivée.`);
+  console.log(changed ? `${userStory.name} unarchived.` : `${userStory.name} was not archived.`);
 }
 
-// The linked Project's Tasks to do, or those done with --done, in the order of their tab on the « Tâches » page: a block of
-// Markdown each, with its whole text, its state, its User Stories and, when it has some, its Sheets. Without any, the
-// page's message.
+// The linked Project's Tasks to do, or those done with --done, in the order of their tab on the Tasks page: a block of
+// Markdown each, with its whole text, its state, its User Stories and, when it has some, its Sheets. Without any, it says
+// so.
 async function listTasks(args) {
   const done = args.length === 1 && args[0] === "--done";
   if (args.length > 0 && !done) throw new UserError(USAGE);
   const { url, project } = linkedProject();
-  const { tasks } = await api(url, `/api/projets/${project}/taches`);
+  const { tasks } = await api(url, `/api/projects/${project}/tasks`);
   const listed = tasks.filter(({ doneAt }) => (doneAt !== null) === done);
   if (listed.length === 0) {
-    const none = done ? "Aucune tâche faite." : "Aucune tâche à faire.";
-    console.log(tasks.length === 0 ? "Ce projet n'a pas encore de tâche." : none);
+    const none = done ? "No Task done." : "No Task to do.";
+    console.log(tasks.length === 0 ? "This Project has no Task yet." : none);
     return;
   }
   console.log(
@@ -857,11 +978,11 @@ async function listTasks(args) {
 // dates and, when given, its User Stories as they are written, and its Sheets when some are given, then its whole
 // text, as typed.
 function taskBlock({ number, text, createdAt, editedAt, doneAt }, { level, userStories, sheets = [] }) {
-  const state = doneAt === null ? "À faire" : `Faite le ${DAY_FORMAT.format(new Date(doneAt))}`;
+  const state = doneAt === null ? "To do" : `Done on ${DAY_FORMAT.format(new Date(doneAt))}`;
   const line = [
     ...addedAndEditedDays({ createdAt, editedAt }),
-    ...(userStories === undefined ? [] : [`User Stories : ${userStories.join(", ") || "aucune"}`]),
-    ...(sheets.length === 0 ? [] : [`Fiches : ${sheets.join(", ")}`]),
+    ...(userStories === undefined ? [] : [`User Stories: ${userStories.join(", ") || "none"}`]),
+    ...(sheets.length === 0 ? [] : [`Sheets: ${sheets.join(", ")}`]),
   ].join(" · ");
   // Without the line break a heredoc ends with, which would double the blank line before the next Task.
   return `${"#".repeat(level)} T-${number} · ${state}\n${line}\n\n${text.replace(/\n+$/, "")}`;
@@ -871,21 +992,22 @@ function taskBlock({ number, text, createdAt, editedAt, doneAt }, { level, userS
 // last was, without the time.
 function addedAndEditedDays({ createdAt, editedAt }) {
   return [
-    `Ajoutée le ${DAY_FORMAT.format(new Date(createdAt))}`,
-    ...(editedAt === null ? [] : [`modifiée le ${DAY_FORMAT.format(new Date(editedAt))}`]),
+    `Added on ${DAY_FORMAT.format(new Date(createdAt))}`,
+    ...(editedAt === null ? [] : [`edited on ${DAY_FORMAT.format(new Date(editedAt))}`]),
   ];
 }
 
-// A User Story linked to a Task, as its pill on the « Tâches » page shows it: « US-26 · Archivée » once archived, « US-36 ·
-// R-15 » in a Release, « US-35 » in none.
+// A User Story linked to a Task, as its pill on the Tasks page shows it in English: « US-26 · Archived » once archived,
+// « US-36 · R-15 » in a Release, « US-35 » in none.
 function userStoryPill({ number, release, archivedAt }) {
-  if (archivedAt !== null) return `US-${number} · Archivée`;
+  if (archivedAt !== null) return `US-${number} · Archived`;
   return release === null ? `US-${number}` : `US-${number} · R-${release}`;
 }
 
-// A Sheet linked to a Task, as its pill on the « Tâches » page shows it: « F-5 · Archivée » once archived, « F-3 » until then.
+// A Sheet linked to a Task, as its pill on the Tasks page shows it in English: « S-5 · Archived » once archived, « S-3 »
+// until then.
 function sheetPill({ number, archivedAt }) {
-  return archivedAt === null ? `F-${number}` : `F-${number} · Archivée`;
+  return archivedAt === null ? `S-${number}` : `S-${number} · Archived`;
 }
 
 // Adds what comes on the standard input, word for word, as a Task to do in the linked Project, and prints its number
@@ -893,7 +1015,7 @@ function sheetPill({ number, archivedAt }) {
 async function addTask(args) {
   refuseTaskTextAsArgument(args);
   const { url, project } = linkedProject();
-  const created = await api(url, `/api/projets/${project}/taches`, { method: "POST", ...(await plainTextInput()) });
+  const created = await api(url, `/api/projects/${project}/tasks`, { method: "POST", ...(await plainTextInput()) });
   console.log(`T-${created.number}`);
 }
 
@@ -902,13 +1024,13 @@ async function editTask([reference, ...others]) {
   const task = taskAt(reference);
   refuseTaskTextAsArgument(others);
   await api(task.url, task.path, { method: "PUT", ...(await plainTextInput()) });
-  console.log(`${task.name} modifiée.`);
+  console.log(`${task.name} edited.`);
 }
 
 // A text given as an argument would be lost in silence, as a User Story's sentence would.
 function refuseTaskTextAsArgument(args) {
   if (args.length > 0) {
-    throw new UserError(`Donnez le texte de la tâche sur l'entrée standard, pas en argument.\n\n${USAGE}`);
+    throw new UserError(`Give the Task's text on the standard input, not as an argument.\n\n${USAGE}`);
   }
 }
 
@@ -916,34 +1038,34 @@ function refuseTaskTextAsArgument(args) {
 async function deleteTask(args) {
   const task = onlyTaskAt(args);
   await api(task.url, task.path, { method: "DELETE" });
-  console.log(`${task.name} supprimée.`);
+  console.log(`${task.name} deleted.`);
 }
 
 // Marks the Task done. A program may ask again: a done Task keeps the date it was first done.
 async function markTaskDone(args) {
   const task = onlyTaskAt(args);
   const { changed } = await api(task.url, `${task.path}/done`, { method: "PUT" });
-  console.log(changed ? `${task.name} marquée comme faite.` : `${task.name} était déjà faite.`);
+  console.log(changed ? `${task.name} marked as done.` : `${task.name} was already done.`);
 }
 
 // Puts the Task back to do. Asking again changes nothing.
 async function markTaskToDo(args) {
   const task = onlyTaskAt(args);
   const { changed } = await api(task.url, `${task.path}/done`, { method: "DELETE" });
-  console.log(changed ? `${task.name} remise à faire.` : `${task.name} était déjà à faire.`);
+  console.log(changed ? `${task.name} put back to do.` : `${task.name} was already to do.`);
 }
 
 // Links the Task to the User Stories, archived or not, all or none. Asking again changes nothing.
 async function linkTask([reference, ...references]) {
   await changeTaskLinks(taskAt(reference), "add", userStoryNumbers(references), (task, userStory, changed) =>
-    changed ? `${task} reliée à ${userStory}.` : `${task} était déjà reliée à ${userStory}.`,
+    changed ? `${task} linked to ${userStory}.` : `${task} was already linked to ${userStory}.`,
   );
 }
 
 // Unlinks the Task from the User Stories, all or none, without deleting them. Asking again changes nothing.
 async function unlinkTask([reference, ...references]) {
   await changeTaskLinks(taskAt(reference), "remove", userStoryNumbers(references), (task, userStory, changed) =>
-    changed ? `${task} déliée de ${userStory}.` : `${task} n'était pas reliée à ${userStory}.`,
+    changed ? `${task} unlinked from ${userStory}.` : `${task} was not linked to ${userStory}.`,
   );
 }
 
@@ -966,20 +1088,20 @@ function onlyTaskAt([reference, ...others]) {
 // Where the API keeps the Task the User names, as T-n in a linked folder: a Task has no address of its own.
 function taskAt(reference) {
   const number = /^T-([1-9][0-9]*)$/i.exec(reference ?? "")?.[1];
-  if (!number) throw new UserError(`Désignez la tâche par T-n.\n\n${USAGE}`);
+  if (!number) throw new UserError(`Name the Task by T-n.\n\n${USAGE}`);
   const { url, project } = linkedProject();
-  return { name: `T-${number}`, url, path: `/api/projets/${project}/taches/${number}` };
+  return { name: `T-${number}`, url, path: `/api/projects/${project}/tasks/${number}` };
 }
 
-// The linked Project's Sheets, those in progress in the order of its « Fiches » page, then the Archived Sheets: two lines
-// each, its number and its title, then its dates, as its page writes them, and, only when they apply, « Favorite », when
-// it was archived, its Tasks, its User Stories and its Labels. Without any, the page's message.
+// The linked Project's Sheets, those in progress in the order of its Sheets page, then the Archived Sheets: two lines
+// each, its number and its title, then its dates, as its page writes them in English, and, only when they apply,
+// « Favorite », when it was archived, its Tasks, its User Stories and its Labels. Without any, it says so.
 async function listSheets(args) {
   if (args.length > 0) throw new UserError(USAGE);
   const { url, project } = linkedProject();
-  const { sheets } = await api(url, `/api/projets/${project}/fiches`);
+  const { sheets } = await api(url, `/api/projects/${project}/sheets`);
   if (sheets.length === 0) {
-    console.log("Ce projet n'a pas encore de fiche.");
+    console.log("This Project has no Sheet yet.");
     return;
   }
   console.log(sheets.map(sheetBlock).join("\n\n"));
@@ -988,24 +1110,33 @@ async function listSheets(args) {
 // A Specster older than the Sheet Labels gives no `labels`: the line then names none.
 function sheetBlock({ number, title, favorite, createdAt, editedAt, archivedAt, tasks, userStories, labels = [] }) {
   const line = [
-    `Créée le ${DATE_FORMAT.format(new Date(createdAt))}`,
-    ...(editedAt === null ? [] : [`modifiée le ${DATE_FORMAT.format(new Date(editedAt))}`]),
+    `Created on ${DATE_FORMAT.format(new Date(createdAt))}`,
+    ...(editedAt === null ? [] : [`edited on ${DATE_FORMAT.format(new Date(editedAt))}`]),
     ...(favorite ? ["Favorite"] : []),
-    ...(archivedAt === null ? [] : [`Archivée le ${DATE_FORMAT.format(new Date(archivedAt))}`]),
-    ...(tasks.length === 0 ? [] : [`Tâches : ${tasks.map((task) => `T-${task.number}`).join(", ")}`]),
+    ...(archivedAt === null ? [] : [`Archived on ${DATE_FORMAT.format(new Date(archivedAt))}`]),
+    ...(tasks.length === 0 ? [] : [`Tasks: ${tasks.map((task) => `T-${task.number}`).join(", ")}`]),
     ...(userStories.length === 0
       ? []
-      : [`User Stories : ${userStories.map((userStory) => `US-${userStory.number}`).join(", ")}`]),
+      : [`User Stories: ${userStories.map((userStory) => `US-${userStory.number}`).join(", ")}`]),
     ...labelsLine(labels),
   ].join(" · ");
-  return `F-${number} · ${title}\n${line}`;
+  return `S-${number} · ${title}\n${line}`;
 }
 
-// Prints the Sheet's HTML alone, byte for byte as Specster keeps it, so that it can be redirected to a file.
+// Prints the Sheet's HTML alone, byte for byte as Specster keeps it, so that it can be redirected to a file, after a
+// line on the standard error, apart from it: « # S-4 · Étude des outils de réservation », its number and its title, which
+// the Project's list of Sheets gives.
 async function loadSheet([reference, ...others]) {
   // Anything after the Sheet gets the same refusal, so that no argument is ignored in silence.
   const sheet = sheetAt(others.length === 0 ? reference : null);
-  process.stdout.write(await api(sheet.url, sheet.path, { as: "bytes" }));
+  const [html, { sheets }] = await Promise.all([
+    api(sheet.url, sheet.path, { as: "bytes" }),
+    api(sheet.url, `/api/projects/${sheet.project}/sheets`),
+  ]);
+  const listed = sheets.find(({ number }) => number === sheet.number);
+  // One deleted between the two answers has no title any more.
+  console.error([`# ${sheet.name}`, ...(listed ? [listed.title] : [])].join(" · "));
+  process.stdout.write(html);
 }
 
 // Creates a Sheet in the linked Project, under the title given with --title, with what comes on the standard input, HTML
@@ -1014,16 +1145,16 @@ async function createSheet(args) {
   const { title, others } = titleOption(args);
   if (title === undefined || others.length > 0) {
     throw new UserError(
-      `Donnez le titre de la fiche avec --title "<titre>", et son HTML sur l'entrée standard.\n\n${USAGE}`,
+      `Give the Sheet's title with --title "<title>", and its HTML on the standard input.\n\n${USAGE}`,
     );
   }
   const { url, project } = linkedProject();
-  const created = await api(url, `/api/projets/${project}/fiches?${titleQuery(title)}`, {
+  const created = await api(url, `/api/projects/${project}/sheets?${titleQuery(title)}`, {
     method: "POST",
     body: await standardInput(),
     contentType: HTML,
   });
-  console.log(`F-${created.number} créée.`);
+  console.log(`S-${created.number} created.`);
 }
 
 // Changes the Sheet's title, given with --title, replaces its HTML with what comes on the standard input, or both in one
@@ -1035,28 +1166,28 @@ async function editSheet(args) {
   const html = process.stdin.isTTY ? Buffer.alloc(0) : await standardInput();
   if (title === undefined && html.length === 0) {
     throw new UserError(
-      `Donnez un nouveau titre avec --title "<titre>", un nouveau HTML sur l'entrée standard, ou les deux.\n\n${USAGE}`,
+      `Give a new title with --title "<title>", a new HTML on the standard input, or both.\n\n${USAGE}`,
     );
   }
   await api(sheet.url, title === undefined ? sheet.path : `${sheet.path}?${titleQuery(title)}`, {
     method: "PATCH",
     ...(html.length > 0 && { body: html, contentType: HTML }),
   });
-  console.log(`${sheet.name} modifiée.`);
+  console.log(`${sheet.name} edited.`);
 }
 
 // Links the Sheet, archived or not, to the Tasks and the User Stories, whatever their state, all or none. Asking again
 // changes nothing.
 async function linkSheet([reference, ...references]) {
   await changeSheetLinks(sheetAt(reference), "add", references, (sheet, linked, changed) =>
-    changed ? `${sheet} reliée à ${linked}.` : `${sheet} était déjà reliée à ${linked}.`,
+    changed ? `${sheet} linked to ${linked}.` : `${sheet} was already linked to ${linked}.`,
   );
 }
 
 // Unlinks the Sheet from the Tasks and the User Stories, all or none, without deleting them. Asking again changes nothing.
 async function unlinkSheet([reference, ...references]) {
   await changeSheetLinks(sheetAt(reference), "remove", references, (sheet, linked, changed) =>
-    changed ? `${sheet} déliée de ${linked}.` : `${sheet} n'était pas reliée à ${linked}.`,
+    changed ? `${sheet} unlinked from ${linked}.` : `${sheet} was not linked to ${linked}.`,
   );
 }
 
@@ -1066,13 +1197,13 @@ async function changeSheetLinks(sheet, change, references, lineFor) {
   // All of them by T-n or US-n: the Sheet says which Project.
   const named = references.map((reference) => /^(T|US)-([1-9][0-9]*)$/i.exec(reference));
   if (named.length === 0 || named.includes(null)) {
-    throw new UserError(`Désignez les tâches et les User Stories par T-n ou US-n.\n\n${USAGE}`);
+    throw new UserError(`Name the Tasks and the User Stories by T-n or US-n.\n\n${USAGE}`);
   }
   const numbers = { tasks: [], userStories: [] };
   for (const [, prefix, number] of named) {
     numbers[prefix.toUpperCase() === "T" ? "tasks" : "userStories"].push(Number(number));
   }
-  const { tasks, userStories } = await api(sheet.url, `${sheet.path}/liens`, {
+  const { tasks, userStories } = await api(sheet.url, `${sheet.path}/links`, {
     method: "PATCH",
     body: JSON.stringify({ [change]: numbers }),
     contentType: "application/json",
@@ -1096,33 +1227,35 @@ function titleOption(args) {
 
 // How the API takes a Sheet's title: in the address, as the request's body holds its HTML.
 function titleQuery(title) {
-  return new URLSearchParams({ titre: title }).toString();
+  return new URLSearchParams({ title }).toString();
 }
 
-// Where the API keeps the Sheet the User names, as F-n in a linked folder: the sheet commands take no address for one,
-// unlike label add and label remove.
+// Where the API keeps the Sheet the User names, as S-n or F-n in a linked folder: the sheet commands take no address for
+// one, unlike label add and label remove.
 function sheetAt(reference) {
-  const sheet = /^F-/i.test(reference ?? "") ? namedSheet(reference) : null;
-  if (!sheet) throw new UserError(`Désignez la fiche par F-n.\n\n${USAGE}`);
+  const sheet = (reference ?? "").includes("/") ? null : namedSheet(reference);
+  if (!sheet) throw new UserError(`Name the Sheet by S-n.\n\n${USAGE}`);
   return sheet;
 }
 
+// A Sheet goes by S-n, or by F-n, its number from when it was a « Fiche », which what was written then still cites; its
+// page is at …/sheets/<n>, or at …/fiches/<n>, as it was then. The CLI itself writes S-n alone.
 function namedSheet(reference) {
-  return named(reference, "F", "fiches");
+  return named(reference, ["S", "F"], ["sheets", "fiches"]);
 }
 
 // Where the API keeps the Sheet of this number in the Project.
 function sheetPath(project, number) {
-  return `/api/projets/${project}/fiches/${number}`;
+  return `/api/projects/${project}/sheets/${number}`;
 }
 
 // What an agent reads before working on the Release or the User Story. A User Story in a Release leads to it, as it holds
 // its Interview and its Spec Versions. Nothing is printed unless all of it can be, but the warning of a CLAUDE.md older
-// than the CLI, first.
+// than the CLI, or in another documents language than the account's, first.
 async function load([reference, version]) {
   const target = namesRelease(reference) ? releaseAt(reference) : userStoryAt(reference);
   const shown = askedVersion(version);
-  warnOfOutdatedInstructions(target.linkedFolder);
+  await warnOfOutdatedInstructions(target.url, target.linkedFolder);
   console.log(namesRelease(reference) ? await loadedRelease(target, shown) : await loadedUserStory(target, shown));
 }
 
@@ -1130,7 +1263,7 @@ async function load([reference, version]) {
 function askedVersion(version) {
   if (version === undefined) return null;
   const asked = /^v?([1-9][0-9]*)$/i.exec(version)?.[1];
-  if (asked === undefined) throw new UserError(`Désignez la version de spec par vN, comme v2.\n\n${USAGE}`);
+  if (asked === undefined) throw new UserError(`Name the Spec Version by vN, such as v2.\n\n${USAGE}`);
   return Number(asked);
 }
 
@@ -1157,17 +1290,17 @@ async function loadedRelease(release, asked) {
   } = await api(release.url, release.path);
   const shown = asked ?? currentSpecVersion;
   const covered = specVersions.find((specVersion) => specVersion.number === shown)?.covers;
-  if (shown !== null && !covered) throw new UserError(`${release.name} n'a pas de v${shown}.`);
+  if (shown !== null && !covered) throw new UserError(`${release.name} has no v${shown}.`);
   const { entries } = await api(release.url, `${release.path}/interview`);
   const interview =
     entries.length === 0
-      ? ["Cette Release n'a pas encore d'interview."]
-      : entries.map(({ text, createdAt }) => `### Ajout du ${DATE_FORMAT.format(new Date(createdAt))}\n\n${text}`);
+      ? ["This Release has no interview yet."]
+      : entries.map(({ text, createdAt }) => `### Entry of ${DATE_FORMAT.format(new Date(createdAt))}\n\n${text}`);
   const specVersion =
     shown === null
-      ? ["## Version de spec", "Cette Release n'a pas encore de version de spec."]
+      ? ["## Spec Version", "This Release has no Spec Version yet."]
       : [
-          `## Version de spec v${shown} (${shown === currentSpecVersion ? "Version courante, " : ""}couvre ${covered
+          `## Spec Version v${shown} (${shown === currentSpecVersion ? "Current Spec Version, " : ""}covers ${covered
             .map((userStory) => `US-${userStory}`)
             .join(", ")})`,
           await api(release.url, `${release.path}/v/${shown}`, { as: "text" }),
@@ -1175,7 +1308,7 @@ async function loadedRelease(release, asked) {
   return [
     ...releaseHeading({ number, title, archivedAt }),
     ...stateBlock(freezeState, undeliveredBase),
-    `Tag : ${tag ?? "aucun"}`,
+    `Tag: ${tag ?? "none"}`,
     ...labelsLine(labels),
     ...userStoriesSection(userStories),
     ...linkedTasksSection(tasks, { ofRelease: true }),
@@ -1194,15 +1327,15 @@ async function loadedUserStory(userStory, asked) {
   if (release !== null) {
     const releasePath = userStory.path.replace(/\/us\/[0-9]+$/, `/releases/${release}`);
     const loaded = await loadedRelease({ name: `R-${release}`, url: userStory.url, path: releasePath }, asked);
-    return `US-${number} est dans R-${release}.\n\n${loaded}`;
+    return `US-${number} is in R-${release}.\n\n${loaded}`;
   }
-  if (asked !== null) throw new UserError(`US-${number} n'est dans aucune Release : elle n'a pas de v${asked}.`);
+  if (asked !== null) throw new UserError(`US-${number} is in no Release: it has no v${asked}.`);
   const { notes } = await api(userStory.url, `${userStory.path}/notes`);
   return [
     `# US-${number} · ${sentence}`,
     ...archivedLine(archivedAt),
     ...labelsLine(labels),
-    "Aucune Release.",
+    "No Release.",
     ...notes.map(noteLine),
     ...linkedTasksSection(tasks, { ofRelease: false }),
   ].join("\n\n");
@@ -1211,11 +1344,12 @@ async function loadedUserStory(userStory, asked) {
 // The Brief: what the Release says of its need, for an agent to read alone before a grilling, with the whole HTML of the
 // Sheets linked to its User Stories, then, last, its Base, which isn't part of the Brief: where a grilling starts from.
 // It says nothing of whether the Release is frozen. Its Interview is read only to count its Entries. Nothing is printed
-// unless all of it can be, but the warning of a CLAUDE.md older than the CLI, first.
+// unless all of it can be, but the warning of a CLAUDE.md older than the CLI, or in another documents language than the
+// account's, first.
 async function brief([reference, ...others]) {
   // Anything after the Release gets the same refusal, so that no argument is ignored in silence.
   const release = releaseAt(others.length === 0 ? reference : null);
-  warnOfOutdatedInstructions(release.linkedFolder);
+  await warnOfOutdatedInstructions(release.url, release.linkedFolder);
   const [{ number, title, archivedAt, userStories, tasks, sheets, currentSpecVersion, base }, { notes }, { entries }] =
     await Promise.all([
       releaseWithSheetsHtml(release),
@@ -1228,8 +1362,8 @@ async function brief([reference, ...others]) {
       ...userStoriesSection(userStories),
       ...linkedTasksSection(tasks, { ofRelease: true }),
       ...linkedSheetsSection(sheets, { html: true }),
-      "## Notes de la Release",
-      ...(notes.length > 0 ? notes.map(noteLine) : ["Cette Release n'a pas encore de note."]),
+      "## Notes of the Release",
+      ...(notes.length > 0 ? notes.map(noteLine) : ["This Release has no Note yet."]),
       ...notLoadedLine(entries.length, currentSpecVersion),
       ...baseSection(base),
     ].join("\n\n"),
@@ -1238,32 +1372,32 @@ async function brief([reference, ...others]) {
 
 // A meta-spec alone, for an agent to load that of a Release of its Base without its Interview: the Release's Spec
 // Version vN, or its Current Spec Version, under « # R-12 · Réservations en ligne · meta-spec v2 », then, under « ## User
-// Stories couvertes », on lines that follow each other, the sentence of each User Story that version covers, in the
+// Stories covered », on lines that follow each other, the sentence of each User Story that version covers, in the
 // order of their numbers, « US-12 · En tant que … », then its HTML, as `load` prints it, byte for byte. Each sentence is
 // read in the Project by the User Story's own route, so that one taken out of the Release since keeps its sentence, and
-// one deleted since, which that route no longer finds, reads « US-12 · supprimée depuis ». Neither its Interview, nor
+// one deleted since, which that route no longer finds, reads « US-12 · deleted since ». Neither its Interview, nor
 // Notes, Tasks, Sheets, Labels or Tag. It only reads, and prints nothing unless all of it can be, but the warning of a
-// CLAUDE.md older than the CLI, first.
+// CLAUDE.md older than the CLI, or in another documents language than the account's, first.
 async function spec([reference, version, ...others]) {
   // Anything after the version gets the usage, so that no argument is ignored in silence.
   if (others.length > 0) throw new UserError(USAGE);
   const release = releaseAt(reference);
   const asked = askedVersion(version);
-  warnOfOutdatedInstructions(release.linkedFolder);
+  await warnOfOutdatedInstructions(release.url, release.linkedFolder);
   const { number, title, currentSpecVersion, specVersions } = await api(release.url, release.path);
-  if (currentSpecVersion === null) throw new UserError(`${release.name} n'a pas encore de meta-spec.`);
+  if (currentSpecVersion === null) throw new UserError(`${release.name} has no meta-spec yet.`);
   const shown = asked ?? currentSpecVersion;
   const covered = specVersions.find((specVersion) => specVersion.number === shown)?.covers;
-  if (!covered) throw new UserError(`${release.name} n'a pas de v${shown}.`);
-  const userStoriesPath = `/api/projets/${release.project}/us`;
+  if (!covered) throw new UserError(`${release.name} has no v${shown}.`);
+  const userStoriesPath = `/api/projects/${release.project}/us`;
   // Each User Story's answer, by the order of `covered`, null for one deleted since.
   const [answers, html] = await Promise.all([
     Promise.all(covered.map((number) => api(release.url, `${userStoriesPath}/${number}`, { ifNotFound: null }))),
     api(release.url, `${release.path}/v/${shown}`, { as: "text" }),
   ]);
-  const sentences = covered.map((number, index) => `US-${number} · ${answers[index]?.sentence ?? "supprimée depuis"}`);
+  const sentences = covered.map((number, index) => `US-${number} · ${answers[index]?.sentence ?? "deleted since"}`);
   console.log(
-    [`# R-${number} · ${title} · meta-spec v${shown}`, "## User Stories couvertes", sentences.join("\n"), html].join(
+    [`# R-${number} · ${title} · meta-spec v${shown}`, "## User Stories covered", sentences.join("\n"), html].join(
       "\n\n",
     ),
   );
@@ -1285,11 +1419,11 @@ async function releaseWithSheetsHtml(release) {
 
 // What the Brief leaves out, by a count and a number, nothing of their content, and no line when there is none of it.
 function notLoadedLine(entryCount, currentSpecVersion) {
-  const interview = entryCount > 0 ? [`Interview (${entryCount} ${entryCount === 1 ? "ajout" : "ajouts"})`] : [];
-  const specVersion = currentSpecVersion === null ? [] : [`version de spec v${currentSpecVersion}`];
+  const interview = entryCount > 0 ? [`Interview (${entryCount} ${entryCount === 1 ? "entry" : "entries"})`] : [];
+  const specVersion = currentSpecVersion === null ? [] : [`Spec Version v${currentSpecVersion}`];
   const notLoaded = [...interview, ...specVersion];
   if (notLoaded.length === 0) return [];
-  return [`${notLoaded.length === 1 ? "Non chargée" : "Non chargées"} : ${notLoaded.join(", ")}.`];
+  return [`Not loaded: ${notLoaded.join(", ")}.`];
 }
 
 // How `load` and `brief` start a Release.
@@ -1297,9 +1431,9 @@ function releaseHeading({ number, title, archivedAt }) {
   return [`# R-${number} · ${title}`, ...archivedLine(archivedAt)];
 }
 
-// What `load` writes under a Release's title, in one block, as Specster writes it: its state, in the words of its pill,
-// « Figée le 8 décembre 2026 à 10:05 : v2, sur R-12 v2 et R-13 v1 », the same followed by « · changée depuis »,
-// « Pas figée », or « Pas figée · hors de la roadmap », then, under it, « Base pas encore livrée : R-12 » when a Release
+// What `load` writes under a Release's title, in one block, as Specster sends it: its state, in the words its pill has
+// in English, « Frozen on 8 December 2026 at 10:05: v2, on R-12 v2 and R-13 v1 », the same followed by « · changed since »,
+// « Not frozen », or « Not frozen · out of the roadmap », then, under it, « Base not delivered yet: R-12 » when a Release
 // of its frozen Base isn't delivered yet. Nothing for an Archived Release, whose state is null, nor against a Specster
 // older than the Roadmap, whose answer has none.
 function stateBlock(freezeState, undeliveredBase) {
@@ -1307,26 +1441,26 @@ function stateBlock(freezeState, undeliveredBase) {
   return [[freezeState, ...(undeliveredBase ? [undeliveredBase] : [])].join("\n")];
 }
 
-// The Base of a Release, as `load` prints it before its Interview and `brief` last: its rank, « Roadmap n° 3 » or
-// « Hors de la roadmap », then, on the lines that follow, a line for each Release above it that has a meta-spec,
-// « R-12 v2 · Réservations en ligne · US-12, US-14 », in the Roadmap's order, or « l'app réelle » without any. Nothing
+// The Base of a Release, as `load` prints it before its Interview and `brief` last: its rank, « Roadmap no. 3 » or
+// « Out of the roadmap », then, on the lines that follow, a line for each Release above it that has a meta-spec,
+// « R-12 v2 · Réservations en ligne · US-12, US-14 », in the Roadmap's order, or « the real app » without any. Nothing
 // for an Archived Release, whose Base is null, nor against a Specster older than the Roadmap, whose answer has none.
 function baseSection(base) {
   if (!base) return [];
   const releases =
     base.releases.length === 0
-      ? ["l'app réelle"]
+      ? ["the real app"]
       : base.releases.map(({ number, version, title, userStories }) =>
           [`R-${number} v${version}`, title, groupList(userStories)].join(" · "),
         );
-  return ["## Base", [base.rank === null ? "Hors de la roadmap" : `Roadmap n° ${base.rank}`, ...releases].join("\n")];
+  return ["## Base", [base.rank === null ? "Out of the roadmap" : `Roadmap no. ${base.rank}`, ...releases].join("\n")];
 }
 
 // The User Stories of a Release, as `load` and `brief` print them.
 function userStoriesSection(userStories) {
   const group =
     userStories.length === 0
-      ? ["Cette Release n'a pas encore de User Story."]
+      ? ["This Release has no User Story yet."]
       : userStories.map(({ number, sentence, notes }) =>
           [
             `US-${number} · ${sentence}`,
@@ -1346,7 +1480,7 @@ function linkedTasksSection(tasks, { ofRelease }) {
     const userStories = ofRelease ? task.userStories.map((userStory) => `US-${userStory}`) : undefined;
     return taskBlock(task, { level: 3, userStories });
   });
-  return ["## Tâches reliées", ...(blocks.length > 0 ? blocks : ["Aucune tâche reliée."])];
+  return ["## Linked Tasks", ...(blocks.length > 0 ? blocks : ["No linked Task."])];
 }
 
 // The Sheets linked to a Release's User Stories, as `load` and `brief` print them after its Tasks: each once, by number,
@@ -1360,13 +1494,13 @@ function linkedSheetsSection(sheets, { html }) {
     const { number, title, archivedAt, userStories } = sheet;
     const line = [
       ...addedAndEditedDays(sheet),
-      ...(archivedAt === null ? [] : [`archivée le ${DAY_FORMAT.format(new Date(archivedAt))}`]),
-      `User Stories : ${userStories.map((userStory) => `US-${userStory}`).join(", ")}`,
+      ...(archivedAt === null ? [] : [`archived on ${DAY_FORMAT.format(new Date(archivedAt))}`]),
+      `User Stories: ${userStories.map((userStory) => `US-${userStory}`).join(", ")}`,
     ].join(" · ");
-    const named = `### F-${number} · ${title}\n${line}`;
+    const named = `### S-${number} · ${title}\n${line}`;
     return html ? `${named}\n\n${htmlBlock(sheet.html)}` : named;
   });
-  return ["## Fiches reliées", ...(blocks.length > 0 ? blocks : ["Aucune fiche reliée."])];
+  return ["## Linked Sheets", ...(blocks.length > 0 ? blocks : ["No linked Sheet."])];
 }
 
 // A Sheet's HTML, whole and as Specster keeps it, in a code block that nothing in it can close: its fences are one
@@ -1382,27 +1516,27 @@ function htmlBlock(html) {
 
 // Null while in progress.
 function archivedLine(archivedAt) {
-  return archivedAt ? [`Archivée le ${DATE_FORMAT.format(new Date(archivedAt))}`] : [];
+  return archivedAt ? [`Archived on ${DATE_FORMAT.format(new Date(archivedAt))}`] : [];
 }
 
 function labelsLine(labels) {
-  return labels.length > 0 ? [`Labels : ${labels.join(", ")}`] : [];
+  return labels.length > 0 ? [`Labels: ${labels.join(", ")}`] : [];
 }
 
 // Without the line break a heredoc ends with.
 function noteLine({ number, text }) {
-  return `Note ${number} : ${text.replace(/\n+$/, "")}`;
+  return `Note ${number}: ${text.replace(/\n+$/, "")}`;
 }
 
 // Where the API keeps the Release the User names, as R-n in a linked folder or by its address.
 function releaseAt(reference) {
   const release = namedRelease(reference);
-  if (!release) throw new UserError(`Désignez la Release par R-n ou par son adresse.\n\n${USAGE}`);
+  if (!release) throw new UserError(`Name the Release by R-n or by its address.\n\n${USAGE}`);
   return release;
 }
 
 function namedRelease(reference) {
-  return named(reference, "R", "releases");
+  return named(reference, ["R"], ["releases"]);
 }
 
 // Whether a command that takes either means a Release rather than a User Story, even written wrong, such as R-01.
@@ -1413,42 +1547,50 @@ function namesRelease(reference) {
 // Where the API keeps the User Story the User names, as US-n in a linked folder or by its address.
 function userStoryAt(reference) {
   const userStory = namedUserStory(reference);
-  if (!userStory) throw new UserError(`Désignez la User Story par US-n ou par son adresse.\n\n${USAGE}`);
+  if (!userStory) throw new UserError(`Name the User Story by US-n or by its address.\n\n${USAGE}`);
   return userStory;
 }
 
 function namedUserStory(reference) {
-  return named(reference, "US", "us");
+  return named(reference, ["US"], ["us"]);
 }
 
-// Where the API keeps what the reference names, by its address, or by its number in a linked folder, such as R-3 with the
-// prefix R, and in which Project; when named by its number, also the folder that holds the link. Null when the reference
-// is malformed.
-function named(reference, prefix, collection) {
-  const byAddress = new RegExp(`^(https?://[^/]+)/projets/([0-9a-f-]{36})/${collection}/([1-9][0-9]*)/?$`, "i").exec(reference ?? "");
-  const byNumber = new RegExp(`^${prefix}-([1-9][0-9]*)$`, "i").exec(reference ?? "");
+// Where the API keeps what the reference names, by its number in a linked folder, such as R-3 with the prefix R, or by
+// its page's address, under one of these segments, and in which Project; when named by its number, also the folder that
+// holds the link. The first prefix is the one it is called by, `name`, whichever names it, and the first segment the
+// API's too; any other is a former one, still taken. Null when the reference is malformed.
+function named(reference, prefixes, segments) {
+  const byAddress = new RegExp(`^${PROJECT_ADDRESS}/(?:${segments.join("|")})/([1-9][0-9]*)/?$`, "i").exec(reference ?? "");
+  const byNumber = new RegExp(`^(?:${prefixes.join("|")})-([1-9][0-9]*)$`, "i").exec(reference ?? "");
   if (!byAddress && !byNumber) return null;
   const { url, project, folder } = byAddress
     ? { url: notedAs(byAddress[1], { address: reference }), project: byAddress[2] }
     : linkedProject();
   const number = byAddress ? byAddress[3] : byNumber[1];
-  const apiPath = `/api/projets/${project}/${collection}/${number}`;
-  return { name: `${prefix}-${number}`, url, project, path: apiPath, linkedFolder: folder };
+  const apiPath = `/api/projects/${project}/${segments[0]}/${number}`;
+  return {
+    name: `${prefixes[0]}-${number}`,
+    number: Number(number),
+    url,
+    project,
+    path: apiPath,
+    linkedFolder: folder,
+  };
 }
 
 // Where the API keeps the User Story or the Release the User names, for a command that takes either.
 function userStoryOrReleaseAt(reference) {
   const target = namedUserStory(reference) ?? namedRelease(reference);
-  if (!target) throw new UserError(`Désignez la User Story ou la Release par US-n, R-n ou son adresse.\n\n${USAGE}`);
+  if (!target) throw new UserError(`Name the User Story or the Release by US-n, R-n or its address.\n\n${USAGE}`);
   return target;
 }
 
-// Where the API keeps what a Label goes on, the User Story, the Release or the Sheet the User names: a Sheet by F-n in a
-// linked folder or by its address, which only the commands of Labels take.
+// Where the API keeps what a Label goes on, the User Story, the Release or the Sheet the User names: a Sheet by S-n or
+// F-n in a linked folder or by its address, which only the commands of Labels take.
 function labelTargetAt(reference) {
   const target = namedUserStory(reference) ?? namedRelease(reference) ?? namedSheet(reference);
   if (!target) {
-    throw new UserError(`Désignez la User Story, la Release ou la fiche par US-n, R-n, F-n ou son adresse.\n\n${USAGE}`);
+    throw new UserError(`Name the User Story, the Release or the Sheet by US-n, R-n, S-n or its address.\n\n${USAGE}`);
   }
   return target;
 }
@@ -1469,7 +1611,7 @@ async function standardInput() {
 function linkedProject() {
   const link = folderLink();
   if (!link) {
-    throw new UserError("Ce dossier n'est relié à aucun projet : lancez d'abord specster init <adresse du projet>.");
+    throw new UserError("This folder is linked to no Project: first run specster init <project address>.");
   }
   notedAs(link.url, { project: link.project });
   return link;
@@ -1497,7 +1639,7 @@ function commandToken(url) {
 // folder SPECSTER_CONFIG_DIR names, or else on macOS in the Keychain, and elsewhere in that file of ~/.config/specster/.
 // With SPECSTER_CONFIG_DIR, the Keychain is never run. A store reads the token of an address, or null, stores one or
 // erases one, or throws, as a message for the User, why it can't, and says, as `place`, where it keeps them, as login
-// and status write it after « dans » : « le Trousseau », or a folder with its final slash, the home folder written ~.
+// and status write it after « in »: « the Keychain », or a folder with its final slash, the home folder written ~.
 function tokenStore() {
   const folder = process.env.SPECSTER_CONFIG_DIR;
   if (!folder && process.platform === "darwin") return keychainStore();
@@ -1519,20 +1661,18 @@ function keychainStore() {
     return token !== "" ? token : null;
   };
   return {
-    place: "le Trousseau",
+    place: "the Keychain",
     token: tokenOf,
     store(address, token) {
       const command = securityCommand(["add-generic-password", "-U", "-s", KEYCHAIN_SERVICE, "-a", address, "-w", token]);
       if (command === null || security(["-i"], command).status !== 0 || tokenOf(address) !== token) {
-        throw new UserError(
-          "Le Trousseau a refusé le jeton : définissez SPECSTER_CONFIG_DIR pour le ranger dans un fichier.",
-        );
+        throw new UserError("The Keychain refused the token: set SPECSTER_CONFIG_DIR to store it in a file.");
       }
     },
     erase(address) {
       const { status } = security(["delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", address]);
       if (status !== 0 && status !== 44) {
-        throw new UserError("Le jeton est révoqué, mais le Trousseau ne l'a pas effacé : relancez specster logout.");
+        throw new UserError("The token is revoked, but the Keychain did not erase it: run specster logout again.");
       }
     },
   };
@@ -1563,7 +1703,7 @@ function fileStore(folder) {
   const home = os.homedir();
   const place = `${folder === home || folder.startsWith(home + path.sep) ? `~${folder.slice(home.length)}` : folder}/`;
   const file = path.join(folder, "tokens.json");
-  const unreadable = (reason) => new UserError(`La CLI ne peut pas lire ${place}tokens.json : ${reason}.`);
+  const unreadable = (reason) => new UserError(`The CLI cannot read ${place}tokens.json: ${reason}.`);
   const tokens = () => {
     let text;
     try {
@@ -1578,7 +1718,7 @@ function fileStore(folder) {
     } catch {
       // Not JSON, which is not an object of JSON either.
     }
-    throw unreadable("ce n'est pas un objet JSON");
+    throw unreadable("it is not a JSON object");
   };
   // What it throws when the write fails is the message `refused` makes of the system's reason.
   const write = (written, refused) => {
@@ -1604,7 +1744,7 @@ function fileStore(folder) {
     },
     store(address, token) {
       const written = { ...tokens(), [address]: token };
-      write(written, (reason) => `La CLI ne peut pas ranger le jeton dans ${place} : ${reason}.`);
+      write(written, (reason) => `The CLI cannot store the token in ${place}: ${reason}.`);
     },
     erase(address) {
       const others = tokens();
@@ -1612,7 +1752,7 @@ function fileStore(folder) {
       write(
         others,
         (reason) =>
-          `Le jeton est révoqué, mais la CLI ne peut pas l'effacer de ${place}tokens.json (${reason}) : relancez specster logout.`,
+          `The token is revoked, but the CLI cannot erase it from ${place}tokens.json (${reason}): run specster logout again.`,
       );
     },
   };
@@ -1628,7 +1768,7 @@ function systemReason(error) {
 // one, the command says to connect the CLI; when Specster refuses it, the command says which token it refused, and what
 // to do.
 async function api(url, apiPath, options = {}, sent = commandToken(url)) {
-  if (!sent) throw new UserError(`La CLI n'est pas connectée à ${new URL(url).host} : lancez specster login.`);
+  if (!sent) throw new UserError(`The CLI is not connected to ${new URL(url).host}: run specster login.`);
   const refused = Symbol("refused");
   const answer = await request(url, apiPath, { ...options, token: sent.token, ifRefused: refused });
   if (answer === refused) throw new UserError(TOKEN_REFUSED[sent.from]);
@@ -1636,7 +1776,7 @@ async function api(url, apiPath, options = {}, sent = commandToken(url)) {
 }
 
 // Specster's answer, read as JSON unless asked for as text or as bytes, to a request sent with the token, if one is
-// given. Its errors come with a message for the User, in French, but for a 404 when `ifNotFound` is given, which it
+// given. Its errors come with a message for the User, in English, but for a 404 when `ifNotFound` is given, which it
 // answers instead: a path a Specster older than the CLI doesn't serve; and for a 401, the token refused, when
 // `ifRefused` is. It follows no redirection, so that nothing, the token least of all, ever goes to an address the
 // command didn't name: one to another origin is Specster moved there, which the command stops on, saying what to do;
@@ -1651,13 +1791,13 @@ async function request(url, apiPath, options = {}) {
   try {
     response = await fetch(url + apiPath, { method, headers, body, redirect: "manual" });
   } catch (error) {
-    throw new UserError(`Specster ne répond pas à ${url} : ${error.cause?.message ?? error.message}`);
+    throw new UserError(`Specster does not answer at ${url}: ${error.cause?.message ?? error.message}`);
   }
   if (response.status >= 300 && response.status < 400) {
     await response.body?.cancel();
     const movedTo = otherOrigin(url, url + apiPath, response.headers.get("location"));
     if (movedTo) throw new UserError(movedMessage(url, movedTo));
-    throw new UserError(`Specster a répondu ${response.status}.`);
+    throw new UserError(`Specster answered ${response.status}.`);
   }
   if (!response.ok) {
     if (response.status === 404 && ifNotFound !== undefined) return ifNotFound;
@@ -1667,9 +1807,9 @@ async function request(url, apiPath, options = {}) {
     // A path Specster doesn't serve answers with a page, not with a message, and a method it doesn't serve on a path with
     // nothing: a command newer than Specster itself, such as `us list` where it served only the POST of …/us.
     if (response.status === 404 || response.status === 405) {
-      throw new UserError(`Specster, à ${url}, ne connaît pas encore cette commande : il est plus ancien que la CLI.`);
+      throw new UserError(`Specster, at ${url}, does not know this command yet: it is older than the CLI.`);
     }
-    throw new UserError(`Specster a répondu ${response.status}.`);
+    throw new UserError(`Specster answered ${response.status}.`);
   }
   if (as === "bytes") return Buffer.from(await response.arrayBuffer());
   return as === "text" ? response.text() : response.json();
@@ -1689,16 +1829,16 @@ function otherOrigin(url, requested, location) {
 // or the address given, at the new origin. It changes neither the folder's link nor the tokens: the old one, stored
 // under the old origin, stays there, and Specster takes it until it is revoked.
 function movedMessage(url, to) {
-  const moved = `Specster a changé d'adresse : ${new URL(url).origin} → ${to}.`;
+  const moved = `Specster has moved: ${new URL(url).origin} → ${to}.`;
   const namedBy = NAMED_BY.get(url) ?? { address: url };
   if ("project" in namedBy) {
-    return `${moved} Reliez de nouveau ce dossier avec specster init ${to}/projets/${namedBy.project}, puis reconnectez la CLI avec specster login.`;
+    return `${moved} Link this folder again with specster init ${to}/projects/${namedBy.project}, then connect the CLI again with specster login.`;
   }
-  return `${moved} Utilisez la nouvelle adresse : ${atOrigin(namedBy.address, to)}.`;
+  return `${moved} Use the new address: ${atOrigin(namedBy.address, to)}.`;
 }
 
-// The address at another origin, its path, its query and its fragment kept: <old origin>/projets/…/releases/5 at
-// <new origin> is <new origin>/projets/…/releases/5, and <old origin> is <new origin>, without the « / » of a path
+// The address at another origin, its path, its query and its fragment kept: <old origin>/projects/…/releases/5 at
+// <new origin> is <new origin>/projects/…/releases/5, and <old origin> is <new origin>, without the « / » of a path
 // empty.
 function atOrigin(address, origin) {
   const { pathname, search, hash } = new URL(address);
