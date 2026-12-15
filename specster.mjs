@@ -51,7 +51,7 @@ const USAGE = `Usage:
   specster status [address]           says with which account, on which address and with which token the CLI is
                                       connected
   specster logout [address]           revokes the stored token, then erases it from this machine
-  specster init <project address>     links this folder to the Project, and writes the “Meta-specs” and “Fiches”
+  specster init <project address>     links this folder to the Project, and writes the “Meta-specs” and “Sheets”
                                       sections of its CLAUDE.md, or replaces those that differ from this CLI's,
                                       with the language of your account as the documents language
   specster init                       keeps the linked folder's Project, and writes or replaces those sections the
@@ -78,9 +78,9 @@ const USAGE = `Usage:
   specster note edit <US-n|R-n> <N>   replaces the text of Note N with the standard input
   specster note list <US-n|R-n>       prints the Notes of the User Story or the Release
   specster label list                 prints the Labels of the User Stories, those of the Releases and those of the Sheets
-  specster label add <US-n|R-n|F-n> <name>…
+  specster label add <US-n|R-n|S-n> <name>…
                                       gives the User Story, the Release or the Sheet Labels of its list
-  specster label remove <US-n|R-n|F-n> <name>…
+  specster label remove <US-n|R-n|S-n> <name>…
                                       takes Labels off the User Story, the Release or the Sheet
   specster archive <US-n>             archives the User Story, if it is in no Release
   specster unarchive <US-n>           unarchives the User Story, if it is in no Release
@@ -93,14 +93,14 @@ const USAGE = `Usage:
   specster task link <T-n> <US-n>…    links the Task to the User Stories
   specster task unlink <T-n> <US-n>…  unlinks the Task from the User Stories
   specster sheet list                 prints the Project's Sheets, those in progress then the archived ones
-  specster sheet load <F-n>           prints the Sheet's HTML, with nothing around it
+  specster sheet load <S-n>           prints the Sheet's HTML alone, with its number and its title on the standard error
   specster sheet create --title "<title>"
                                       creates a Sheet in the Project, with the standard input, HTML, as its content
-  specster sheet edit <F-n> [--title "<title>"]
+  specster sheet edit <S-n> [--title "<title>"]
                                       changes the Sheet's title, replaces its HTML with the standard input, or both
-  specster sheet link <F-n> <T-n|US-n>…
+  specster sheet link <S-n> <T-n|US-n>…
                                       links the Sheet to the Tasks and the User Stories
-  specster sheet unlink <F-n> <T-n|US-n>…
+  specster sheet unlink <S-n> <T-n|US-n>…
                                       unlinks the Sheet from the Tasks and the User Stories
   specster load <R-n> [vN]            prints the Release, whether it is frozen, its User Stories with their Notes and
                                       their Tasks, the linked Sheets without their HTML, its Base, its interview and a
@@ -115,7 +115,7 @@ const USAGE = `Usage:
 A User Story is named by US-n in a linked folder, or by its address.
 A Release is named by R-n in a linked folder, or by its address.
 A Task is named by T-n, in a linked folder only.
-A Sheet is named by F-n in a linked folder, or, for label add and label remove, by its address.
+A Sheet is named by S-n in a linked folder, or, for label add and label remove, by its address.
 The CLI only reads the roadmap: adding a Release to the roadmap, removing it, moving it, freezing it and unfreezing it
 are done on the Roadmap page and on the Release's, in Specster; release archive alone takes it out and unfreezes it.
 The documents language, in the “Meta-specs” section, is the one your agent writes its documents in. When the CLI is
@@ -172,7 +172,7 @@ const metaSpecsSection = (language) => [
   "",
   "A meta-spec is the Spec Version, in Specster, that specifies a Release: a functional spec holding a mockup of each screen it changes. This repo is linked to its Specster Project by `.specster.json`, so `R-n` names a Release there and `US-n` a User Story. The User orders the Releases to come in the Project's Roadmap, and freezes a Release on its page once it is ready to build: Specster then keeps its Current Spec Version and its Base, the Releases above it in the Roadmap that have a meta-spec, each at its Current Spec Version, and marks it “changed since” once it no longer is what was frozen. `specster roadmap` prints the Roadmap in its order: the CLI only reads it, and freezes nothing, but for `specster release archive`, which takes a Release out of it and unfreezes it.",
   "",
-  "In this section and in “Fiches”, what the CLI prints is quoted as it prints it, in English for every account. The wording of what you keep in Specster or on GitHub is given in both languages, French between « » and English between “ ”: take, word for word, that of the documents language. The wording of what you only say, such as a question or a proposal, is given in English alone: say it in the documents language, and the rest of the conversation in the language the User writes in. A document already written keeps its language.",
+  "In this section and in “Sheets”, what the CLI prints is quoted as it prints it, in English for every account. The wording of what you keep in Specster or on GitHub is given in both languages, French between « » and English between “ ”: take, word for word, that of the documents language. The wording of what you only say, such as a question or a proposal, is given in English alone: say it in the documents language, and the rest of the conversation in the language the User writes in. A document already written keeps its language.",
   "",
   documentsLanguageRule(language),
   "- A spec or ticket written from a meta-spec opens with « Meta-spec: R-n vN. Elle fait foi pour l'apparence et le comportement de ce qu'elle change, l'app réelle pour le reste de chaque écran, sauf les exceptions écrites ici ; ses commandes de démonstration ne font pas partie de la feature. » or “Meta-spec: R-n vN. It is authoritative for the look and behavior of what it changes, the real app for the rest of each screen, except for the exceptions written here; its demo controls are not part of the feature.”, naming the exact version, the one the Release is frozen on, and lists those exceptions. Each ticket repeats the line, for `/implement` reads the ticket alone. Its prefix, “Meta-spec: R-n vN”, is the same in both languages; « Meta-spec : R-n vN », with a space before the colon, as older specs and tickets have it, cites a meta-spec just the same.",
@@ -181,7 +181,7 @@ const metaSpecsSection = (language) => [
   "- Never freeze a Release, nor unfreeze one, nor take a frozen Release out of the Roadmap, even when the User asks, through a browser you drive as well: tell them so, as they do it themselves, on the Release's page. The one exception is archiving a Release, once delivered or when the User has you cancel it, which unfreezes it and takes it out of the Roadmap.",
   "- A grilling and a meta-spec of a Release in the Roadmap start from the app as it will be once the Releases of its Base are delivered. Read them in the “## Base” section that `specster brief` and `specster load` print, never in your memory nor in the code, where they aren't yet. Of the Releases it names, load the meta-spec of each one that touches the screens of yours, and in doubt load it: `specster spec R-a vN`, the version its line names, which is its Current Spec Version, as `specster spec R-a` prints it. The real app is always read in the code. Under the header of the meta-spec you send, write those you read and those you set aside, such as « Lues : R-12 v2 ; écartées : R-13 v1 » or “Read: R-12 v2; set aside: R-13 v1”, with « aucune » or “none” for an empty side; a Base of “the real app” has no such line.",
   "- When the CLI says it isn't connected, “The CLI is not connected to …: run specster login.”, or that its stored token was refused, “The stored token was refused (deleted or revoked): run specster login.”, run `specster login` yourself, in the background, through `npx` as above. Give the User the code it prints, and ask them to check it on the page it opens in their browser, or at the address it prints when it opens none, then to approve it there. Once it prints “Signed in as …”, run your command again and carry on; should it exit with 1 instead, give the User its message. When the CLI says Specster moved, “Specster has moved: …”, run the `specster init` it gives yourself, then `specster login` as just said, giving the User its code and waiting for their approval, then run your command again; when it gives a new address to use instead, “Use the new address: …”, run your command again with that address. When the CLI says “The token of SPECSTER_TOKEN is refused: remove it or replace it.”, ask the User to remove `SPECSTER_TOKEN` or replace its token, in their own terminal rather than in the conversation: it comes before the token `specster login` stores.",
-  "- When a command writes first, on the standard error, “The “Meta-specs” section of CLAUDE.md is older than this CLI: run specster init.”, its output is whole all the same: run `specster init` yourself, with no address, through `npx --yes github:sebastienpalanicaouden/specster-cli init` even where `specster` is installed, as an installed CLI may be older than the section, which it would replace by its own. It replaces this section and “Fiches” with the CLI's: read them again in CLAUDE.md, as their rules hold from then on, and carry on. An installed `specster` that still writes the warning afterwards, or that writes its own messages or headings in French, whatever the command, is an older one: tell the User to update it, and run the CLI through `npx` meanwhile. When a command writes first “The documents language of CLAUDE.md is no longer your account's: run specster init.”, its output is whole too: run `specster init` the same way, read again what it changed in CLAUDE.md, and carry on, your documents in the language that the line “Documents language” then names.",
+  "- When a command writes first, on the standard error, “The “Meta-specs” section of CLAUDE.md is older than this CLI: run specster init.”, its output is whole all the same: run `specster init` yourself, with no address, through `npx --yes github:sebastienpalanicaouden/specster-cli init` even where `specster` is installed, as an installed CLI may be older than the section, which it would replace by its own. It replaces this section and “Sheets” with the CLI's, the latter in the place of an older “Fiches”: read them again in CLAUDE.md, as their rules hold from then on, and carry on. An installed `specster` that still writes the warning afterwards, or that writes its own messages or headings in French, whatever the command, is an older one: tell the User to update it, and run the CLI through `npx` meanwhile. When a command writes first “The documents language of CLAUDE.md is no longer your account's: run specster init.”, its output is whole too: run `specster init` the same way, read again what it changed in CLAUDE.md, and carry on, your documents in the language that the line “Documents language” then names.",
   "- To create a User Story in the linked Project, or change its sentence, run `specster us create`, or `specster us edit US-n`, with the sentence on its standard input, through `npx` as above. Write the sentence as « En tant que …, je veux …, afin de … » or “As a …, I want …, so that …”, when creating as when editing, an edited sentence keeping its language. When the role, the need or the benefit is missing, ask the User for it rather than inventing it; when all three are there, create or edit without asking for confirmation. Before creating one, run `specster us list` and write the sentence in the words the existing ones use, for the role as for the domain's terms; when one already seems to say the same, name it in one line, such as “US-12 already says: “…”. Create it anyway?”, and create it only once the User says yes.",
   "- To read the Tasks of the linked Project, run `specster task list`, or `specster task list --done` for those done, through `npx` as above. When the User asks you to note a Task, add it at once with `specster task add`, its text on its standard input. When, while working, you notice something to do outside your current work, propose it in one line, such as “Add the task: …?”, and add it only once the User says yes: unlike a User Story, a Task is never added unasked. When you create a User Story from a Task, link them on your own with `specster task link T-n US-n`. Change a Task's text, delete it, mark it done or back to do (`specster task edit T-n`, `task delete T-n`, `task done T-n`, `task undone T-n`) only when the User asks, never on your own.",
   "- After merging a PR, archive each Release it delivers, without waiting for the deploy tag. The tickets the PR closed name their Releases (“Meta-spec: R-n vN”). A Release is delivered once its spec and every ticket citing “Meta-spec: R-n”, or « Meta-spec : R-n », are closed (check each citation is R-n itself, not R-n0); while one of them is open, it stays in progress. For each one delivered, add its delivery Note, give “merged” to it and to each of its User Stories, archive it, and tell the User in one line: `specster note add R-n` with the Note on its standard input, then `specster label add R-n merged`, then `specster label add US-n merged` for each of its User Stories, then `specster release archive R-n vN`, vN the version it was built from, the one its spec cites, or the later one its last tickets cite after a group change, through `npx` as above. Only a Release whose state `specster load R-n` writes “Not frozen”, with or without “ · out of the roadmap”, its spec written before it could be frozen, is archived without a version: `specster release archive R-n`. A Release the User has you cancel is archived without a version nor “merged”: `specster release archive R-n`. If a Label can't be given, for instance because its list has no “merged” Label, archive it all the same and say so in that line. Give no other Label unless the User asks. The Note, on this model in French:",
@@ -208,27 +208,36 @@ const metaSpecsSection = (language) => [
   "- After a successful deployment, run `specster release tag R-n vX.Y.Z` for each Archived Release with no Tag that has “merged”, whatever its case: `specster release list` shows them. A canceled Release has no “merged”, so it stays without a Tag.",
 ].join("\n");
 
-// When an agent creates, changes, reads and links a Sheet, and gives it its Labels.
-const SHEETS_HEADING = /^### Fiches[ \t]*$/m;
+// What a Sheet is and how it is cited, and when an agent creates, changes, reads and links one, and gives it its Labels.
+const SHEETS_HEADING = /^### Sheets[ \t]*$/m;
 const SHEETS_SECTION = [
-  "### Fiches",
+  "### Sheets",
   "",
-  "A Sheet, « Fiche » on screen, is a title and an HTML document that the linked Specster Project keeps outside any Release, such as an audit or a research; `F-n` names one there. Its commands are `specster sheet …`, or `npx --yes github:sebastienpalanicaouden/specster-cli sheet …` where `specster` isn't installed; when the CLI says it isn't connected, or that a token was refused, do as “Meta-specs” says.",
+  "A Sheet is a title and an HTML document that the linked Specster Project keeps outside any Release, such as an audit or a research; `S-n` names one there. What was written when a Sheet was a « Fiche » cites it `F-n`, an alias of `S-n` that the CLI takes too: `F-4` is `S-4`. Leave it as it is there, and write `S-n` yourself. Its commands are `specster sheet …`, or `npx --yes github:sebastienpalanicaouden/specster-cli sheet …` where `specster` isn't installed; when the CLI says it isn't connected, or that a token was refused, do as “Meta-specs” says.",
   "",
-  "- Create a Sheet, or change one, when the User asks: `specster sheet create --title \"<title>\"`, its HTML on the standard input, and `specster sheet edit F-n`, with `--title \"<title>\"` for a new title, an HTML on the standard input for a new HTML, or both. When, while working, you produce something worth keeping as a Sheet, or see one to change, propose it in one line, such as “Save a Sheet: …?”, and act only once the User says yes.",
+  "- Create a Sheet, or change one, when the User asks: `specster sheet create --title \"<title>\"`, its HTML on the standard input, and `specster sheet edit S-n`, with `--title \"<title>\"` for a new title, an HTML on the standard input for a new HTML, or both. When, while working, you produce something worth keeping as a Sheet, or see one to change, propose it in one line, such as “Save a Sheet: …?”, and act only once the User says yes.",
   "- A Sheet has no versions: `sheet edit` replaces its HTML without a question, and the old one is lost. So before each replacement, even one the User asked for, ask for their agreement in the conversation, recalling that the HTML the Sheet has will be lost. One agreement covers one replacement: ask again for the next. A title changed alone loses nothing, so it takes no such question.",
-  "- Read a Sheet's HTML, with `specster sheet load F-n`, when the User names that Sheet or your work depends on it, and only then; `specster sheet list` prints their titles and their links.",
-  "- When you create a Task or a User Story from a Sheet, link them on your own with `specster sheet link F-n T-n` or `specster sheet link F-n US-n`.",
-  "- Give a Sheet a Label, or take one from it, only when the User asks: `specster label add F-n <label>`, `specster label remove F-n <label>`.",
+  "- Read a Sheet's HTML, with `specster sheet load S-n`, when the User names that Sheet or your work depends on it, and only then: the line “# S-4 · …”, its number and its title, comes on the standard error, apart from the HTML; `specster sheet list` prints their titles and their links.",
+  "- When you create a Task or a User Story from a Sheet, link them on your own with `specster sheet link S-n T-n` or `specster sheet link S-n US-n`.",
+  "- Give a Sheet a Label, or take one from it, only when the User asks: `specster label add S-n <label>`, `specster label remove S-n <label>`.",
   "- Marking a Sheet as a Favorite, archiving it, unarchiving it and deleting it are the User's, on its page: when asked for one, say so.",
 ].join("\n");
 
+// What the section on the Sheets was called when a Sheet was a « Fiche », as a CLI from then wrote it.
+const FORMER_SHEETS = { name: "Fiches", heading: /^### Fiches[ \t]*$/m };
+
 // The sections `init` writes, in this order, each with the name it says, its text for a documents language, which
-// « Fiches » doesn't depend on, and the heading of the section it goes right after when it is missing: none for
-// « Meta-specs », which then goes at the end of the file.
+// « Sheets » doesn't depend on, the heading of the section it goes right after when it is missing, none for
+// « Meta-specs », which then goes at the end of the file, and the section of another name it takes the place of, if any.
 const INSTRUCTION_SECTIONS = [
-  { name: "Meta-specs", heading: META_SPECS_HEADING, textIn: metaSpecsSection, after: null },
-  { name: "Fiches", heading: SHEETS_HEADING, textIn: () => SHEETS_SECTION, after: META_SPECS_HEADING },
+  { name: "Meta-specs", heading: META_SPECS_HEADING, textIn: metaSpecsSection, after: null, former: null },
+  {
+    name: "Sheets",
+    heading: SHEETS_HEADING,
+    textIn: () => SHEETS_SECTION,
+    after: META_SPECS_HEADING,
+    former: FORMER_SHEETS,
+  },
 ];
 
 // What `load`, `brief`, `roadmap` and `spec` write first, on the standard error, when the « Meta-specs » section of the
@@ -472,7 +481,7 @@ async function approvedToken(address, { deviceCode, expiresIn, interval }) {
 
 // Writes the folder's link to the Project whose address the User copied from their browser, or, given none in a linked
 // folder, keeps the link it has, as an agent does on the warning that its CLAUDE.md is older than the CLI, or in
-// another language than the account's; then writes the « Meta-specs » and « Fiches » sections of the CLAUDE.md beside
+// another language than the account's; then writes the « Meta-specs » and « Sheets » sections of the CLAUDE.md beside
 // that link, and says what it did to each, then, last, the documents language written: the account's, or, when Specster
 // can't say it, as before `login`, the one already there, or else English, with the reason. Without an address outside a
 // linked folder, it is refused, as an address that names no Project is.
@@ -526,18 +535,29 @@ function linkThisFolder(address) {
 
 // Writes in this CLAUDE.md, created if missing, each of the two sections as this CLI has it in this documents language,
 // and gives a line for each one it added or replaced. A section whose heading the file lacks is added: « Meta-specs »
-// at its end, as a User pasting it would, then « Fiches » right after the « Meta-specs » section, that is before the
+// at its end, as a User pasting it would, then « Sheets » right after the « Meta-specs » section, that is before the
 // next heading of that level or above, or at the end without one. A section that differs from this CLI's is replaced,
 // from its heading to the next heading of its level or above, or to the end of the file, without the blank lines that
-// part it from what follows, which stay, whatever a project added to it by hand. In a section the same as this CLI's
-// but for its documents language, the rule on that language alone changes, for which no line is given, and a section
-// the same is left as it is. The rest of the file stays byte for byte, and the file isn't written at all when nothing
-// changes in it.
+// part it from what follows, which stay, whatever a project added to it by hand. « Fiches », the section « Sheets »
+// takes the place of, is replaced by it so, where it is. In a file that has both, as an older CLI run after this one
+// leaves it, « Fiches » goes, with those blank lines, which the same line says, and « Sheets » stays where it is, as
+// any section, with a line of its own if it is replaced. In a section the same as this CLI's but for its documents
+// language, the rule on that language alone changes, for which no line is given, and a section the same is left as it
+// is. The rest of the file stays byte for byte, and the file isn't written at all when nothing changes in it.
 function writeInstructionSections(file, language) {
   const before = existsSync(file) ? readFileSync(file, "utf8") : "";
   let instructions = before;
   const written = [];
-  for (const { name, heading, textIn, after } of INSTRUCTION_SECTIONS) {
+  for (const { name, heading, textIn, after, former } of INSTRUCTION_SECTIONS) {
+    const formerSection = former && sectionIn(instructions, former.heading);
+    if (formerSection) {
+      const fromThere =
+        sectionIn(instructions, heading) === null
+          ? textIn(language) + instructions.slice(formerSection.end)
+          : instructions.slice(formerSection.until);
+      instructions = instructions.slice(0, formerSection.start) + fromThere;
+      written.push(`The “${name}” section of ${INSTRUCTIONS_FILE} replaces its “${former.name}” section.`);
+    }
     const section = sectionIn(instructions, heading);
     if (section === null) {
       const at = after === null ? instructions.length : sectionIn(instructions, after).until;
@@ -551,7 +571,7 @@ function writeInstructionSections(file, language) {
       upToDate = textIn(language);
       written.push(`The “${name}” section of ${INSTRUCTIONS_FILE} is replaced by this CLI's.`);
     } else {
-      // As it is in the file, its line endings included. « Fiches » has no such rule, so nothing changes in it.
+      // As it is in the file, its line endings included. « Sheets » has no such rule, so nothing changes in it.
       const own = instructions.slice(section.start, section.end);
       upToDate = own.replace(documentsLanguageRule(ownLanguage), documentsLanguageRule(language));
     }
@@ -562,7 +582,7 @@ function writeInstructionSections(file, language) {
 }
 
 // The documents language in which this CLI, by `textIn`, writes a section word for word as this one, either of them for
-// « Fiches », which names none; undefined for a section that differs from this CLI's in both, which is outdated, such
+// « Sheets », which names none; undefined for a section that differs from this CLI's in both, which is outdated, such
 // as one without the rule on that language.
 function languageAsWritten(text, textIn) {
   return Object.keys(DOCUMENTS_LANGUAGES).find((language) => textIn(language) === text);
@@ -984,10 +1004,10 @@ function userStoryPill({ number, release, archivedAt }) {
   return release === null ? `US-${number}` : `US-${number} · R-${release}`;
 }
 
-// A Sheet linked to a Task, as its pill on the Tasks page shows it in English: « F-5 · Archived » once archived, « F-3 »
+// A Sheet linked to a Task, as its pill on the Tasks page shows it in English: « S-5 · Archived » once archived, « S-3 »
 // until then.
 function sheetPill({ number, archivedAt }) {
-  return archivedAt === null ? `F-${number}` : `F-${number} · Archived`;
+  return archivedAt === null ? `S-${number}` : `S-${number} · Archived`;
 }
 
 // Adds what comes on the standard input, word for word, as a Task to do in the linked Project, and prints its number
@@ -1100,14 +1120,23 @@ function sheetBlock({ number, title, favorite, createdAt, editedAt, archivedAt, 
       : [`User Stories: ${userStories.map((userStory) => `US-${userStory.number}`).join(", ")}`]),
     ...labelsLine(labels),
   ].join(" · ");
-  return `F-${number} · ${title}\n${line}`;
+  return `S-${number} · ${title}\n${line}`;
 }
 
-// Prints the Sheet's HTML alone, byte for byte as Specster keeps it, so that it can be redirected to a file.
+// Prints the Sheet's HTML alone, byte for byte as Specster keeps it, so that it can be redirected to a file, after a
+// line on the standard error, apart from it: « # S-4 · Étude des outils de réservation », its number and its title, which
+// the Project's list of Sheets gives.
 async function loadSheet([reference, ...others]) {
   // Anything after the Sheet gets the same refusal, so that no argument is ignored in silence.
   const sheet = sheetAt(others.length === 0 ? reference : null);
-  process.stdout.write(await api(sheet.url, sheet.path, { as: "bytes" }));
+  const [html, { sheets }] = await Promise.all([
+    api(sheet.url, sheet.path, { as: "bytes" }),
+    api(sheet.url, `/api/projects/${sheet.project}/sheets`),
+  ]);
+  const listed = sheets.find(({ number }) => number === sheet.number);
+  // One deleted between the two answers has no title any more.
+  console.error([`# ${sheet.name}`, ...(listed ? [listed.title] : [])].join(" · "));
+  process.stdout.write(html);
 }
 
 // Creates a Sheet in the linked Project, under the title given with --title, with what comes on the standard input, HTML
@@ -1125,7 +1154,7 @@ async function createSheet(args) {
     body: await standardInput(),
     contentType: HTML,
   });
-  console.log(`F-${created.number} created.`);
+  console.log(`S-${created.number} created.`);
 }
 
 // Changes the Sheet's title, given with --title, replaces its HTML with what comes on the standard input, or both in one
@@ -1201,16 +1230,18 @@ function titleQuery(title) {
   return new URLSearchParams({ title }).toString();
 }
 
-// Where the API keeps the Sheet the User names, as F-n in a linked folder: the sheet commands take no address for one,
-// unlike label add and label remove.
+// Where the API keeps the Sheet the User names, as S-n or F-n in a linked folder: the sheet commands take no address for
+// one, unlike label add and label remove.
 function sheetAt(reference) {
-  const sheet = /^F-/i.test(reference ?? "") ? namedSheet(reference) : null;
-  if (!sheet) throw new UserError(`Name the Sheet by F-n.\n\n${USAGE}`);
+  const sheet = (reference ?? "").includes("/") ? null : namedSheet(reference);
+  if (!sheet) throw new UserError(`Name the Sheet by S-n.\n\n${USAGE}`);
   return sheet;
 }
 
+// A Sheet goes by S-n, or by F-n, its number from when it was a « Fiche », which what was written then still cites; its
+// page is at …/sheets/<n>, or at …/fiches/<n>, as it was then. The CLI itself writes S-n alone.
 function namedSheet(reference) {
-  return named(reference, "F", "sheets", "fiches");
+  return named(reference, ["S", "F"], ["sheets", "fiches"]);
 }
 
 // Where the API keeps the Sheet of this number in the Project.
@@ -1466,7 +1497,7 @@ function linkedSheetsSection(sheets, { html }) {
       ...(archivedAt === null ? [] : [`archived on ${DAY_FORMAT.format(new Date(archivedAt))}`]),
       `User Stories: ${userStories.map((userStory) => `US-${userStory}`).join(", ")}`,
     ].join(" · ");
-    const named = `### F-${number} · ${title}\n${line}`;
+    const named = `### S-${number} · ${title}\n${line}`;
     return html ? `${named}\n\n${htmlBlock(sheet.html)}` : named;
   });
   return ["## Linked Sheets", ...(blocks.length > 0 ? blocks : ["No linked Sheet."])];
@@ -1505,7 +1536,7 @@ function releaseAt(reference) {
 }
 
 function namedRelease(reference) {
-  return named(reference, "R", "releases");
+  return named(reference, ["R"], ["releases"]);
 }
 
 // Whether a command that takes either means a Release rather than a User Story, even written wrong, such as R-01.
@@ -1521,23 +1552,30 @@ function userStoryAt(reference) {
 }
 
 function namedUserStory(reference) {
-  return named(reference, "US", "us");
+  return named(reference, ["US"], ["us"]);
 }
 
-// Where the API keeps what the reference names, under `collection`, by its address, or by its number in a linked folder,
-// such as R-3 with the prefix R, and in which Project; when named by its number, also the folder that holds the link.
-// Its address is its page's, which may name the collection otherwise, as `pageSegment`. Null when the reference is
-// malformed.
-function named(reference, prefix, collection, pageSegment = collection) {
-  const byAddress = new RegExp(`^${PROJECT_ADDRESS}/${pageSegment}/([1-9][0-9]*)/?$`, "i").exec(reference ?? "");
-  const byNumber = new RegExp(`^${prefix}-([1-9][0-9]*)$`, "i").exec(reference ?? "");
+// Where the API keeps what the reference names, by its number in a linked folder, such as R-3 with the prefix R, or by
+// its page's address, under one of these segments, and in which Project; when named by its number, also the folder that
+// holds the link. The first prefix is the one it is called by, `name`, whichever names it, and the first segment the
+// API's too; any other is a former one, still taken. Null when the reference is malformed.
+function named(reference, prefixes, segments) {
+  const byAddress = new RegExp(`^${PROJECT_ADDRESS}/(?:${segments.join("|")})/([1-9][0-9]*)/?$`, "i").exec(reference ?? "");
+  const byNumber = new RegExp(`^(?:${prefixes.join("|")})-([1-9][0-9]*)$`, "i").exec(reference ?? "");
   if (!byAddress && !byNumber) return null;
   const { url, project, folder } = byAddress
     ? { url: notedAs(byAddress[1], { address: reference }), project: byAddress[2] }
     : linkedProject();
   const number = byAddress ? byAddress[3] : byNumber[1];
-  const apiPath = `/api/projects/${project}/${collection}/${number}`;
-  return { name: `${prefix}-${number}`, url, project, path: apiPath, linkedFolder: folder };
+  const apiPath = `/api/projects/${project}/${segments[0]}/${number}`;
+  return {
+    name: `${prefixes[0]}-${number}`,
+    number: Number(number),
+    url,
+    project,
+    path: apiPath,
+    linkedFolder: folder,
+  };
 }
 
 // Where the API keeps the User Story or the Release the User names, for a command that takes either.
@@ -1547,12 +1585,12 @@ function userStoryOrReleaseAt(reference) {
   return target;
 }
 
-// Where the API keeps what a Label goes on, the User Story, the Release or the Sheet the User names: a Sheet by F-n in a
-// linked folder or by its address, which only the commands of Labels take.
+// Where the API keeps what a Label goes on, the User Story, the Release or the Sheet the User names: a Sheet by S-n or
+// F-n in a linked folder or by its address, which only the commands of Labels take.
 function labelTargetAt(reference) {
   const target = namedUserStory(reference) ?? namedRelease(reference) ?? namedSheet(reference);
   if (!target) {
-    throw new UserError(`Name the User Story, the Release or the Sheet by US-n, R-n, F-n or its address.\n\n${USAGE}`);
+    throw new UserError(`Name the User Story, the Release or the Sheet by US-n, R-n, S-n or its address.\n\n${USAGE}`);
   }
   return target;
 }
