@@ -1,6 +1,6 @@
 ---
 name: meta-spec
-description: "Write a Release's meta-spec from its Interview, or its next version after a change of its group or from a one-sentence change request, on the app as the Releases of its Base will leave it, and add it to Specster as a Spec Version."
+description: "Write a Release's meta-spec from its Interview, or its next version after a change of its group, from a one-sentence change request or from the changes its Collaborators requested, on the app as the Releases of its Base will leave it, and add it to Specster as a Spec Version."
 disable-model-invocation: true
 ---
 
@@ -8,16 +8,26 @@ A **meta-spec** is a functional spec holding a mockup of each screen it changes:
 
 Two things call for the meta-spec's next version, changed only where they reach:
 
-- A sentence after the Release is a **change request**.
+- A sentence after the Release is a **change request**. Without one, the **changes requested** by Collaborators on the Current Spec Version, which `specster load` prints under the Release's state, are proposed to the User as one, as step 3 says.
 - A **group change** is what `specster load` prints last, while the group differs from what the Current Spec Version covers, such as “The group has changed since v1: US-8 added, US-5 removed. Add a meta-spec so that it covers the current group.”.
 
 Either gives a version in the format of [`FORMAT.md`](FORMAT.md) and in the documents language, even from a Current Spec Version in an older format or in the other language: its layout and its words then change throughout, and its content still changes only where they reach. The Spec Versions already sent stay as they are.
 
 Run the CLI, and choose the language of what you write, as [`../cli.md`](../cli.md) says. What a meta-spec holds, what its sections are called in each language, and what Specster's preview allows, is in [`FORMAT.md`](FORMAT.md); its sections go here by their English names.
 
-1. **Confirm the Release**, as [`../confirm-release.md`](../confirm-release.md) says, the need being what the Interview and the conversation are about. The load prints its state, whether it is frozen, its User Stories with their sentences and Notes, the Sheets linked to them, named under “Linked Sheets” without their HTML, its Base, under “## Base”, its Interview, and the Current Spec Version, if any, with the User Stories it covers. Done when that file's criterion is met and all of this is in the conversation.
+1. **Confirm the Release**, as [`../confirm-release.md`](../confirm-release.md) says, the need being what the Interview and the conversation are about. The load prints its state, whether it is frozen, where the Validation of its Current Spec Version stands, with the changes requested, its User Stories with their sentences and Notes, the Sheets linked to them, named under “Linked Sheets” without their HTML, its Base, under “## Base”, its Interview, and the Current Spec Version, if any, with the User Stories it covers. Done when that file's criterion is met and all of this is in the conversation.
 2. **Complete the Interview**, on a group change that adds a User Story. For each one added that the Interview doesn't cover yet, ask the User the questions its need raises, then send them with their answers, written as the transcript of [`../interview/SKILL.md`](../interview/SKILL.md): `specster interview add <R-n>`, on the standard input. Done when the Interview covers every User Story added, or none was added.
-3. **Settle the content.**
+3. **Settle the content.** First, without a change request in the arguments, read what the load printed under the line “Validation of vN: …”, written under the Release's state once its Current Spec Version was submitted for validation. When it holds changes requested, each “Changes requested by sofia@studio.example on 16 December 2026 at 09:12:” followed by its text, propose them to the User as the change request of the next version: quote each one, numbered, with its Collaborator's address and its text, word for word, in the language they wrote it in, then ask which to take, such as:
+
+   ```
+   Changes are requested on R-12 v2:
+   1. sofia@studio.example: “Show the slots as a list, not as pills.”
+   2. marc@cooperative.example: “Add the price under each slot.”
+   Shall I take them as the change request of v3? Say which, or “all”.
+   ```
+
+   Those the User takes, word for word, are this version's change request, beside a group change if there is one. Without that line, with one that names no changes requested, or when the User takes none, carry on as without a change request. Then:
+
    - Without a change request or a group change: every decision of the Interview.
    - With either: the Current Spec Version, unchanged except where they reach. A User Story added brings its rules from the Interview; one removed takes out those only it needed. When a change request leaves a choice open, such as “another colour” naming no colour, ask the User, offering two or three options that suit the page; when it is clear, ask nothing.
 
@@ -59,4 +69,4 @@ Run the CLI, and choose the language of what you write, as [`../cli.md`](../cli.
 5. **Get the User's approval**: ask them to try the draft, checking on it that “Screens touched” lists every screen whose look changes, and correct the file until they approve it. Done when they approve.
 6. **Send it**: `specster spec-version add <R-n> < <draft>`, then delete the temporary folder. Done when the CLI prints “R-n vN added: it is the Current Spec Version.” and the folder is gone.
 7. **Update the tickets**, after a group change: in the repo's issue tracker, have each open ticket citing “Meta-spec: R-n”, or « Meta-spec : R-n » as older ones do, cite the new version instead, the rest of it staying as it is (check each citation is R-n itself, not R-n0). A closed ticket keeps its citation, as it was built on that version. Done when no open ticket cites an earlier version of it, or none exists yet.
-8. **Report** to the User, in the documents language: the new version, written “R-n vN”, which the Release's page in Specster now previews, and the tickets updated, if any. Then that no spec is written until they freeze the Release on that version, on its page, as the agent never freezes one, by the state the load wrote: “Add it to the roadmap, then freeze it on its page once it is ready to build.” for “Not frozen · out of the roadmap”, “Freeze it on its page once it is ready to build.” for “Not frozen”, or, frozen, “It has now changed since its freeze: freeze it again on its page once it is ready to build.”, adding, when step 7 updated tickets, that they wait for that Freeze, as a ticket citing another version than the frozen one isn't implemented.
+8. **Report** to the User, in the documents language: the new version, written “R-n vN”, which the Release's page in Specster now previews, and the tickets updated, if any. When the load wrote the line “Validation of vN: …”, add that the new version starts without a Validation, as a request stays with the version it was made on: “It starts without a validation: request it again on the Release's page.” Then that no spec is written until they freeze the Release on that version, on its page, as the agent never freezes one, by the state the load wrote: “Add it to the roadmap, then freeze it on its page once it is ready to build.” for “Not frozen · out of the roadmap”, “Freeze it on its page once it is ready to build.” for “Not frozen”, or, frozen, “It has now changed since its freeze: freeze it again on its page once it is ready to build.”, adding, when step 7 updated tickets, that they wait for that Freeze, as a ticket citing another version than the frozen one isn't implemented.
