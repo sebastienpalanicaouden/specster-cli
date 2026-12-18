@@ -102,9 +102,10 @@ const USAGE = `Usage:
                                       links the Sheet to the Tasks and the User Stories
   specster sheet unlink <S-n> <T-n|US-n>…
                                       unlinks the Sheet from the Tasks and the User Stories
-  specster load <R-n> [vN]            prints the Release, whether it is frozen, its User Stories with their Notes and
-                                      their Tasks, the linked Sheets without their HTML, its Base, its interview and a
-                                      Spec Version, the Current one when vN is not given
+  specster load <R-n> [vN]            prints the Release, whether it is frozen, “Validation of vN: …” and the changes
+                                      requested once its Current Spec Version was submitted for validation, its User
+                                      Stories with their Notes and their Tasks, the linked Sheets without their HTML,
+                                      its Base, its interview and a Spec Version, the Current one when vN is not given
   specster load <US-n> [vN]           prints the User Story's Release, or, in no Release, its sentence, its Notes and
                                       its Tasks
   specster brief <R-n>                prints the Release, its User Stories with their Notes and their Tasks, the
@@ -1267,10 +1268,10 @@ function askedVersion(version) {
   return Number(asked);
 }
 
-// The Release as `load` prints it, with its state under its title, then the Spec Version asked for, or the Current Spec
-// Version, after its Base, then the warning, if the group differs from what the Current Spec Version covers. The Notes
-// it shows are those of its User Stories: its own are for note list. It refuses nothing for its state: it serves the
-// grilling and the meta-spec too.
+// The Release as `load` prints it, with its state and its Validation under its title, then the Spec Version asked for,
+// or the Current Spec Version, after its Base, then the warning, if the group differs from what the Current Spec Version
+// covers. The Notes it shows are those of its User Stories: its own are for note list. It refuses nothing for its state
+// nor its Validation: it serves the grilling and the meta-spec too.
 async function loadedRelease(release, asked) {
   const {
     number,
@@ -1287,6 +1288,7 @@ async function loadedRelease(release, asked) {
     freezeState,
     undeliveredBase,
     base,
+    validation,
   } = await api(release.url, release.path);
   const shown = asked ?? currentSpecVersion;
   const covered = specVersions.find((specVersion) => specVersion.number === shown)?.covers;
@@ -1307,7 +1309,7 @@ async function loadedRelease(release, asked) {
         ];
   return [
     ...releaseHeading({ number, title, archivedAt }),
-    ...stateBlock(freezeState, undeliveredBase),
+    ...stateBlocks(freezeState, undeliveredBase, validation),
     `Tag: ${tag ?? "none"}`,
     ...labelsLine(labels),
     ...userStoriesSection(userStories),
@@ -1431,14 +1433,19 @@ function releaseHeading({ number, title, archivedAt }) {
   return [`# R-${number} · ${title}`, ...archivedLine(archivedAt)];
 }
 
-// What `load` writes under a Release's title, in one block, as Specster sends it: its state, in the words its pill has
-// in English, « Frozen on 8 December 2026 at 10:05: v2, on R-12 v2 and R-13 v1 », the same followed by « · changed since »,
-// « Not frozen », or « Not frozen · out of the roadmap », then, under it, « Base not delivered yet: R-12 » when a Release
-// of its frozen Base isn't delivered yet. Nothing for an Archived Release, whose state is null, nor against a Specster
-// older than the Roadmap, whose answer has none.
-function stateBlock(freezeState, undeliveredBase) {
+// What `load` writes under a Release's title, as Specster sends it. First, in one block: its state, in the words its
+// pill has in English, « Frozen on 8 December 2026 at 10:05: v2, on R-12 v2 and R-13 v1 », the same followed by
+// « · changed since », « Not frozen », or « Not frozen · out of the roadmap »; under it, « Base not delivered yet:
+// R-12 » when a Release of its frozen Base isn't delivered yet; then, once its Current Spec Version was submitted for
+// validation, « Validation of v2: changes requested by …; validated by …; pending: … ». Then, each in a block of its
+// own, so after a blank line, each change requested: « Changes requested by sofia@studio.example on 16 December 2026
+// at 09:12: », and its text, word for word, on the lines under it. Nothing for an Archived Release, whose state and
+// Validation are null, nor against a Specster older than the Roadmap, whose answer has neither; nothing of the
+// Validation without a request on the Current Spec Version, nor against a Specster older than the Validation.
+function stateBlocks(freezeState, undeliveredBase, validation) {
   if (!freezeState) return [];
-  return [[freezeState, ...(undeliveredBase ? [undeliveredBase] : [])].join("\n")];
+  const lines = [freezeState, ...(undeliveredBase ? [undeliveredBase] : []), ...(validation ? [validation.line] : [])];
+  return [lines.join("\n"), ...(validation?.changesRequested ?? [])];
 }
 
 // The Base of a Release, as `load` prints it before its Interview and `brief` last: its rank, « Roadmap no. 3 » or
