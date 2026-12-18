@@ -84,7 +84,9 @@ const USAGE = `Usage:
                                       takes Labels off the User Story, the Release or the Sheet
   specster archive <US-n>             archives the User Story, if it is in no Release
   specster unarchive <US-n>           unarchives the User Story, if it is in no Release
-  specster task list [--done]         prints the Project's Tasks to do, or those done with --done
+  specster task list [--done] [--favorite]
+                                      prints the Project's Tasks to do, or those done with --done; its Favorites alone
+                                      with --favorite
   specster task add                   creates a Task in the Project, with the standard input as its text
   specster task edit <T-n>            replaces the Task's text with the standard input
   specster task delete <T-n>          deletes the Task, with its links to User Stories
@@ -166,8 +168,9 @@ function documentsLanguageRule(language) {
 // freezes nor unfreezes a Release, and draws a grilling and a meta-spec on the Releases of its Base; how it loads a
 // meta-spec, connects the CLI by `specster login` when it isn't, links the folder again by `specster init` when Specster
 // moved, runs `init` when this section is outdated or its language no longer the account's, has the User update a CLI
-// older than this section, creates User Stories in the words of those already there, notes Tasks, archives a Release
-// once delivered, of the version its spec cites, and gives it its Tag.
+// older than this section, creates User Stories in the words of those already there, reads the Tasks, proposing what to
+// do next among them all, the Favorites first, which it never sets, and notes Tasks, archives a Release once delivered,
+// of the version its spec cites, and gives it its Tag.
 const META_SPECS_HEADING = /^### Meta-specs[ \t]*$/m;
 const metaSpecsSection = (language) => [
   "### Meta-specs",
@@ -186,7 +189,7 @@ const metaSpecsSection = (language) => [
   "- When the CLI says it isn't connected, “The CLI is not connected to …: run specster login.”, or that its stored token was refused, “The stored token was refused (deleted or revoked): run specster login.”, run `specster login` yourself, in the background, through `npx` as above. Give the User the code it prints, and ask them to check it on the page it opens in their browser, or at the address it prints when it opens none, then to approve it there. Once it prints “Signed in as …”, run your command again and carry on; should it exit with 1 instead, give the User its message. When the CLI says Specster moved, “Specster has moved: …”, run the `specster init` it gives yourself, then `specster login` as just said, giving the User its code and waiting for their approval, then run your command again; when it gives a new address to use instead, “Use the new address: …”, run your command again with that address. When the CLI says “The token of SPECSTER_TOKEN is refused: remove it or replace it.”, ask the User to remove `SPECSTER_TOKEN` or replace its token, in their own terminal rather than in the conversation: it comes before the token `specster login` stores.",
   "- When a command writes first, on the standard error, “The “Meta-specs” section of CLAUDE.md is older than this CLI: run specster init.”, its output is whole all the same: run `specster init` yourself, with no address, through `npx --yes github:sebastienpalanicaouden/specster-cli init` even where `specster` is installed, as an installed CLI may be older than the section, which it would replace by its own. It replaces this section and “Sheets” with the CLI's, the latter in the place of an older “Fiches”: read them again in CLAUDE.md, as their rules hold from then on, and carry on. An installed `specster` that still writes the warning afterwards, or that writes its own messages or headings in French, whatever the command, is an older one: tell the User to update it, and run the CLI through `npx` meanwhile. When a command writes first “The documents language of CLAUDE.md is no longer your account's: run specster init.”, its output is whole too: run `specster init` the same way, read again what it changed in CLAUDE.md, and carry on, your documents in the language that the line “Documents language” then names.",
   "- To create a User Story in the linked Project, or change its sentence, run `specster us create`, or `specster us edit US-n`, with the sentence on its standard input, through `npx` as above. Write the sentence as « En tant que …, je veux …, afin de … » or “As a …, I want …, so that …”, when creating as when editing, an edited sentence keeping its language. When the role, the need or the benefit is missing, ask the User for it rather than inventing it; when all three are there, create or edit without asking for confirmation. Before creating one, run `specster us list` and write the sentence in the words the existing ones use, for the role as for the domain's terms; when one already seems to say the same, name it in one line, such as “US-12 already says: “…”. Create it anyway?”, and create it only once the User says yes.",
-  "- To read the Tasks of the linked Project, run `specster task list`, or `specster task list --done` for those done, through `npx` as above. When the User asks you to note a Task, add it at once with `specster task add`, its text on its standard input. When, while working, you notice something to do outside your current work, propose it in one line, such as “Add the task: …?”, and add it only once the User says yes: unlike a User Story, a Task is never added unasked. When you create a User Story from a Task, link them on your own with `specster task link T-n US-n`. Change a Task's text, delete it, mark it done or back to do (`specster task edit T-n`, `task delete T-n`, `task done T-n`, `task undone T-n`) only when the User asks, never on your own.",
+  "- To read the Tasks of the linked Project, run `specster task list`, or `specster task list --done` for those done, through `npx` as above; add `--favorite` for the Favorites alone, when the User asks for those only. When the User asks what to do next, run `specster task list` and read them all: propose leads among all of them, the Favorites first and preferred, as those are the ones the User marked as important now. A Favorite is the User's alone, on the Tasks page: never ask to set or remove one through the CLI, which only reads it. When the User asks you to note a Task, add it at once with `specster task add`, its text on its standard input. When, while working, you notice something to do outside your current work, propose it in one line, such as “Add the task: …?”, and add it only once the User says yes: unlike a User Story, a Task is never added unasked. When you create a User Story from a Task, link them on your own with `specster task link T-n US-n`. Change a Task's text, delete it, mark it done or back to do (`specster task edit T-n`, `task delete T-n`, `task done T-n`, `task undone T-n`) only when the User asks, never on your own.",
   "- After merging a PR, archive each Release it delivers, without waiting for the deploy tag. The tickets the PR closed name their Releases (“Meta-spec: R-n vN”). A Release is delivered once its spec and every ticket citing “Meta-spec: R-n”, or « Meta-spec : R-n », are closed (check each citation is R-n itself, not R-n0); while one of them is open, it stays in progress. For each one delivered, add its delivery Note, give “merged” to it and to each of its User Stories, archive it, and tell the User in one line: `specster note add R-n` with the Note on its standard input, then `specster label add R-n merged`, then `specster label add US-n merged` for each of its User Stories, then `specster release archive R-n vN`, vN the version it was built from, the one its spec cites, or the later one its last tickets cite after a group change, through `npx` as above. Only a Release whose state `specster load R-n` writes “Not frozen”, with or without “ · out of the roadmap”, its spec written before it could be frozen, is archived without a version: `specster release archive R-n`. A Release the User has you cancel is archived without a version nor “merged”: `specster release archive R-n`. If a Label can't be given, for instance because its list has no “merged” Label, archive it all the same and say so in that line. Give no other Label unless the User asks. The Note, on this model in French:",
   "",
   "  ```",
@@ -949,17 +952,27 @@ async function unarchive([reference]) {
   console.log(changed ? `${userStory.name} unarchived.` : `${userStory.name} was not archived.`);
 }
 
-// The linked Project's Tasks to do, or those done with --done, in the order of their tab on the Tasks page: a block of
-// Markdown each, with its whole text, its state, its User Stories and, when it has some, its Sheets. Without any, it says
-// so.
+// The linked Project's Tasks to do, or those done with --done, in the order of their tab on the Tasks page, so the
+// Favorites first among those to do, which Specster gives the most recently added first, Favorites or not: a block of
+// Markdown each, with its whole text, its state, its User Stories, its Sheets when it has some, and whether it is a
+// Favorite. With --favorite, the Favorites alone, which the CLI picks itself in what Specster gives; both options go
+// together, in either order, and any other argument, or one given twice, gets the usage. Without any, it says so.
+// A Specster older than the Favorites says of no Task that it is one: no mark, the order it gives, and no Favorite.
 async function listTasks(args) {
-  const done = args.length === 1 && args[0] === "--done";
-  if (args.length > 0 && !done) throw new UserError(USAGE);
+  const known = args.every((arg) => arg === "--done" || arg === "--favorite");
+  if (!known || new Set(args).size !== args.length) throw new UserError(USAGE);
+  const done = args.includes("--done");
+  const favoritesAlone = args.includes("--favorite");
   const { url, project } = linkedProject();
   const { tasks } = await api(url, `/api/projects/${project}/tasks`);
-  const listed = tasks.filter(({ doneAt }) => (doneAt !== null) === done);
+  const ofTheTab = tasks.filter(({ doneAt }) => (doneAt !== null) === done);
+  const isFavorite = ({ favorite }) => favorite === true;
+  const favorites = ofTheTab.filter(isFavorite);
+  // Those done keep the order of their tab, Favorites or not.
+  const inTabOrder = done ? ofTheTab : [...favorites, ...ofTheTab.filter((task) => !isFavorite(task))];
+  const listed = favoritesAlone ? favorites : inTabOrder;
   if (listed.length === 0) {
-    const none = done ? "No Task done." : "No Task to do.";
+    const none = `No ${favoritesAlone ? "favorite " : ""}Task ${done ? "done" : "to do"}.`;
     console.log(tasks.length === 0 ? "This Project has no Task yet." : none);
     return;
   }
@@ -978,14 +991,15 @@ async function listTasks(args) {
 }
 
 // A Task as a block of Markdown, under a heading of the level given: its number and its state, then a line with its
-// dates and, when given, its User Stories as they are written, and its Sheets when some are given, then its whole
-// text, as typed.
-function taskBlock({ number, text, createdAt, editedAt, doneAt }, { level, userStories, sheets = [] }) {
+// dates and, when given, its User Stories as they are written, its Sheets when some are given, and « Favorite » last
+// when it is one, as a Sheet's line in `sheet list`, then its whole text, as typed.
+function taskBlock({ number, text, favorite, createdAt, editedAt, doneAt }, { level, userStories, sheets = [] }) {
   const state = doneAt === null ? "To do" : `Done on ${DAY_FORMAT.format(new Date(doneAt))}`;
   const line = [
     ...addedAndEditedDays({ createdAt, editedAt }),
     ...(userStories === undefined ? [] : [`User Stories: ${userStories.join(", ") || "none"}`]),
     ...(sheets.length === 0 ? [] : [`Sheets: ${sheets.join(", ")}`]),
+    ...(favorite === true ? ["Favorite"] : []),
   ].join(" · ");
   // Without the line break a heredoc ends with, which would double the blank line before the next Task.
   return `${"#".repeat(level)} T-${number} · ${state}\n${line}\n\n${text.replace(/\n+$/, "")}`;
@@ -1481,7 +1495,8 @@ function userStoriesSection(userStories) {
 }
 
 // The Tasks linked to the User Stories, as `load` and `brief` print them after them: each once, as `task list` prints it,
-// a level lower. A Release's, `ofRelease`, say which of its User Stories link them; a User Story's alone come without.
+// a level lower, a Favorite marked the same, in the order Specster gives them, Favorites or not. A Release's,
+// `ofRelease`, say which of its User Stories link them; a User Story's alone come without.
 // Left out for a Specster older than the Tasks, whose answer has none.
 function linkedTasksSection(tasks, { ofRelease }) {
   if (tasks === undefined) return [];
