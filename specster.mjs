@@ -7,10 +7,11 @@
 // sentences, reads its Roadmap, lists and creates its Releases, changes their groups and Tags, adds to their Interviews
 // and Spec Versions, writes their Notes, archives them and reads them, whole or as a Brief, or their meta-specs alone,
 // writes a User Story's Notes, gives it its Labels and archives it, lists and writes the Project's Tasks, marks them
-// done or back to do and links them to its User Stories, and lists, reads, creates and changes the Project's Sheets,
-// gives them their Labels and links them to its Tasks and to its User Stories, through Specster's API, with that token,
-// or the one SPECSTER_TOKEN gives. It also says its version, without Specster. It follows no redirection: should
-// Specster have moved to another address, it says how to reach it there, and sends it nothing.
+// done or back to do and links them to its User Stories, lists, reads, creates and changes the Project's Sheets, gives
+// them their Labels and links them to its Tasks and to its User Stories, and lists the Project's Collaborators, through
+// Specster's API, with that token, or the one SPECSTER_TOKEN gives. It also says its version, without Specster. It
+// follows no redirection: should Specster have moved to another address, it says how to reach it there, and sends it
+// nothing.
 
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -104,6 +105,9 @@ const USAGE = `Usage:
                                       links the Sheet to the Tasks and the User Stories
   specster sheet unlink <S-n> <T-n|US-n>…
                                       unlinks the Sheet from the Tasks and the User Stories
+  specster collaborator list [R-n]    prints the Project's collaborators, “invitation sent” after those who haven't
+                                      chosen their password yet, and, with R-n, “recipient of vN” after those the
+                                      version before its Current Spec Version was submitted to
   specster load <R-n> [vN]            prints the Release, whether it is frozen, “Validation of vN: …” and the changes
                                       requested once its Current Spec Version was submitted for validation, its User
                                       Stories with their Notes and their Tasks, the linked Sheets without their HTML,
@@ -314,6 +318,7 @@ const COMMANDS = {
   "sheet edit": editSheet,
   "sheet link": linkSheet,
   "sheet unlink": unlinkSheet,
+  "collaborator list": listCollaborators,
   load,
   brief,
   spec,
@@ -1264,6 +1269,44 @@ function namedSheet(reference) {
 // Where the API keeps the Sheet of this number in the Project.
 function sheetPath(project, number) {
   return `/api/projects/${project}/sheets/${number}`;
+}
+
+// The linked Project's Collaborators, one line each, in the order of its page « Collaborateurs », the most recently
+// added first: their address, then « · invitation sent » while they haven't chosen their password, and, given a
+// Release by R-n, « · recipient of v2 » when the version before its Current Spec Version was submitted to them and they
+// are still a Collaborator, as Specster says it, those that « Demander la validation » ticks beforehand and the agent
+// proposes. Without any, its own message. It only reads: adding and removing a Collaborator stay on that page. Anything
+// but R-n, or after it, gets the usage, before any call.
+async function listCollaborators(args) {
+  const release = optionalReleaseNumber(args);
+  const { url, project } = linkedProject();
+  const query = release === null ? "" : `?${new URLSearchParams({ release })}`;
+  const { collaborators } = await api(url, `/api/projects/${project}/collaborators${query}`);
+  if (collaborators.length === 0) {
+    console.log("This Project has no collaborator yet.");
+    return;
+  }
+  console.log(
+    collaborators
+      .map(({ email, invited, recipientOf }) =>
+        [
+          email,
+          ...(invited ? ["invitation sent"] : []),
+          ...(recipientOf === null ? [] : [`recipient of v${recipientOf}`]),
+        ].join(" · "),
+      )
+      .join("\n"),
+  );
+}
+
+// The number of the Release a command that takes one or none names by R-n alone, in a linked folder, as written, null
+// when it names none. Anything else, or anything after it, gets the usage.
+function optionalReleaseNumber([reference, ...others]) {
+  if (others.length > 0) throw new UserError(USAGE);
+  if (reference === undefined) return null;
+  const number = /^R-([1-9][0-9]*)$/i.exec(reference)?.[1];
+  if (number === undefined) throw new UserError(USAGE);
+  return number;
 }
 
 // What an agent reads before working on the Release or the User Story. A User Story in a Release leads to it, as it holds
