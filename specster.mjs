@@ -8,10 +8,10 @@
 // and Spec Versions, writes their Notes, archives them and reads them, whole or as a Brief, or their meta-specs alone,
 // writes a User Story's Notes, gives it its Labels and archives it, lists and writes the Project's Tasks, marks them
 // done or back to do and links them to its User Stories, lists, reads, creates and changes the Project's Sheets, gives
-// them their Labels and links them to its Tasks and to its User Stories, and lists the Project's Collaborators, through
-// Specster's API, with that token, or the one SPECSTER_TOKEN gives. It also says its version, without Specster. It
-// follows no redirection: should Specster have moved to another address, it says how to reach it there, and sends it
-// nothing.
+// them their Labels and links them to its Tasks and to its User Stories, lists the Project's Collaborators and asks them
+// to validate a Spec Version, through Specster's API, with that token, or the one SPECSTER_TOKEN gives. It also says
+// its version, without Specster. It follows no redirection: should Specster have moved to another address, it says how
+// to reach it there, and sends it nothing.
 
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -108,6 +108,10 @@ const USAGE = `Usage:
   specster collaborator list [R-n]    prints the Project's collaborators, “invitation sent” after those who haven't
                                       chosen their password yet, and, with R-n, “recipient of vN” after those the
                                       version before its Current Spec Version was submitted to
+  specster validation request <R-n> <vN> --to <address> [--to <address>…]
+                                      requests the validation of the Release's Current Spec Version vN from the
+                                      collaborators, with the standard input as its message, then prints the email
+                                      to send them
   specster load <R-n> [vN]            prints the Release, whether it is frozen, “Validation of vN: …” and the changes
                                       requested once its Current Spec Version was submitted for validation, its User
                                       Stories with their Notes and their Tasks, the linked Sheets without their HTML,
@@ -319,6 +323,7 @@ const COMMANDS = {
   "sheet link": linkSheet,
   "sheet unlink": unlinkSheet,
   "collaborator list": listCollaborators,
+  "validation request": requestValidation,
   load,
   brief,
   spec,
@@ -1297,6 +1302,50 @@ async function listCollaborators(args) {
       )
       .join("\n"),
   );
+}
+
+// Asks the Collaborators of these addresses, one --to each, to validate the Spec Version vN of the Release, its Current
+// Spec Version, with what comes on the standard input as its message, read whole as note add reads it: Specster takes
+// off the spaces and blank lines around it, and an empty one makes a request without a message. It makes the request
+// that « Demander la validation » makes on the Release's page, by the same rules, and prints its confirmation, its
+// recipients in the order of the request, as their accounts write their addresses, then each email to send, as
+// Specster prepares it, as « Copier l'e-mail » copies it: Specster sends none. A Release it can't read gets the usage,
+// a version missing or written otherwise than vN, or N, the refusal of load, no --to « Choose at least one
+// collaborator. », the page's, and a standard input that isn't UTF-8 the refusal Specster gives a Note that isn't,
+// rather than a message changed unseen, all before any call; then Specster's refusals, as they are. It does nothing
+// else of a request: cancelling it, or changing its recipients, stays on the Release's page.
+async function requestValidation([reference, version, ...options]) {
+  const release = namedRelease(reference);
+  if (!release) throw new UserError(USAGE);
+  // Required, as `load` takes it when given.
+  const asked = askedVersion(version ?? "");
+  const to = [];
+  for (let index = 0; index < options.length; index += 2) {
+    if (options[index] !== "--to" || !options[index + 1]) throw new UserError(USAGE);
+    to.push(options[index + 1]);
+  }
+  if (to.length === 0) throw new UserError("Choose at least one collaborator.");
+  let message;
+  try {
+    message = new TextDecoder("utf-8", { fatal: true }).decode(await standardInput());
+  } catch {
+    throw new UserError("The message must be text encoded in UTF-8.");
+  }
+  const { recipients, emails } = await api(release.url, `${release.path}/validation`, {
+    method: "POST",
+    body: JSON.stringify({ version: asked, to, message }),
+    contentType: "application/json",
+  });
+  const several = emails.length > 1;
+  const printed = [
+    `Validation of ${release.name} v${asked} requested from ${new Intl.ListFormat(LOCALE).format(recipients)}.`,
+    `Specster sends no email: ${several ? "send these yourself" : "send this one yourself"}.`,
+  ];
+  for (const { language, text } of emails) {
+    const heading = several ? `## Email to send, in ${DOCUMENTS_LANGUAGES[language] ?? language}` : "## Email to send";
+    printed.push("", heading, "", text);
+  }
+  console.log(printed.join("\n"));
 }
 
 // The number of the Release a command that takes one or none names by R-n alone, in a linked folder, as written, null

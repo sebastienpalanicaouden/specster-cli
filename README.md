@@ -1,6 +1,6 @@
 # specster-cli
 
-[Specster](https://specster.dev) from the command line, for a terminal or an agent such as Claude Code: connect it to Specster through your browser, link a folder to a Project, list its User Stories, create them and change their sentences, group them in Releases, read its Roadmap, read and add to a Release's Interview and Spec Versions, give it a Tag, write the Notes of a Release or a User Story, give them their Labels and archive them, and note the Project's Tasks, mark them done and link them to its User Stories, and list, read, create and change its Sheets, give them their Labels and link them to its Tasks and to its User Stories, those of a Release's User Stories named when it is loaded and given with their HTML in its Brief, and list its Collaborators, marking those the version before a Release's Current Spec Version was submitted to. A single file with no dependencies, for Node.js 20 or later.
+[Specster](https://specster.dev) from the command line, for a terminal or an agent such as Claude Code: connect it to Specster through your browser, link a folder to a Project, list its User Stories, create them and change their sentences, group them in Releases, read its Roadmap, read and add to a Release's Interview and Spec Versions, give it a Tag, write the Notes of a Release or a User Story, give them their Labels and archive them, and note the Project's Tasks, mark them done and link them to its User Stories, and list, read, create and change its Sheets, give them their Labels and link them to its Tasks and to its User Stories, those of a Release's User Stories named when it is loaded and given with their HTML in its Brief, and list its Collaborators, marking those the version before a Release's Current Spec Version was submitted to, and ask them to validate a Release's Current Spec Version, printing the email to send them. A single file with no dependencies, for Node.js 20 or later.
 
 ## Run it
 
@@ -140,6 +140,7 @@ specster sheet edit S-n [--title "<title>"]  # changes the Sheet's title, replac
 specster sheet link S-n T-n|US-n…          # links the Sheet to the Tasks and the User Stories
 specster sheet unlink S-n T-n|US-n…        # unlinks it from them
 specster collaborator list [R-n]           # prints the Project's Collaborators, the most recently added first, « invitation sent » after those without a password yet, and, with R-n, « recipient of vN » after those the version before its Current Spec Version was submitted to
+specster validation request R-n vN --to <address>…  # asks the Collaborators of these addresses, one --to each, to validate the Release's Current Spec Version vN, with the standard input as its message, then prints the email to send them
 specster load R-n [vN]                     # prints the Release, whether it is frozen, « Validation of vN: … » and the changes requested once its Current Spec Version was submitted for validation, its User Stories, their Tasks, their Sheets without their HTML, its Base, its Interview and a Spec Version, the Current one by default
 specster load US-n [vN]                    # prints the User Story's Release the same way, or, in none, its sentence, Notes and Tasks
 specster brief R-n                         # prints the Release's Brief: its User Stories with their Notes and Tasks, their Sheets with their HTML, its own Notes, and what isn't loaded, then its Base
@@ -148,7 +149,7 @@ specster spec R-n [vN]                     # prints a meta-spec alone: the sente
 
 `init` takes the Project's address as your browser shows it, such as `https://specster.dev/projects/<id>`, and writes `.specster.json` in the current folder. It also writes the « Meta-specs » and « Sheets » sections of that folder's `CLAUDE.md`, the agent's rules on meta-specs and on Sheets, adding those it lacks and replacing those that differ from the CLI's, and, in the first one, the language of your account, which it asks Specster for, as « Link a repo » says; with no address, in a linked folder, it keeps its link and does the same. The other commands then find it in that folder or the nearest one above, as git does, so `R-3` or `US-2` is enough. A command acting on one Release or User Story also takes its address instead, such as `https://specster.dev/projects/<id>/releases/3` or `https://specster.dev/projects/<id>/us/2`, which needs no linked folder, and `label add` and `label remove` take a Sheet's too, such as `https://specster.dev/projects/<id>/sheets/4`. Each of these addresses is taken in French as well, `https://specster.dev/projets/<id>…`, as an older Specster's pages have it, and a Sheet's under `/fiches/` as under `/sheets/`; the CLI itself calls the routes of Specster's API in English alone, `/api/projects/<id>/…`. The User Stories that `release create`, `release add` and `release remove` name go by `US-n` alone, and `release create`, `us create` and `us list` need the link.
 
-`us create`, `us edit`, `interview add`, `spec-version add`, `note add`, `note edit`, `task add`, `task edit`, `sheet create` and `sheet edit` read the standard input, for instance from a heredoc, so nothing needs to be saved to a file, and an apostrophe needs no quoting:
+`us create`, `us edit`, `interview add`, `spec-version add`, `note add`, `note edit`, `task add`, `task edit`, `sheet create`, `sheet edit` and `validation request` read the standard input, for instance from a heredoc, so nothing needs to be saved to a file, and an apostrophe needs no quoting:
 
 ```sh
 specster us create <<'EOF'
@@ -238,6 +239,31 @@ marc@cooperative.example · recipient of v2
 ```
 
 Without a version before the Current Spec Version, without a request on it, or for a Release without a meta-spec, the list is the same as without a Release; an Archived Release answers as another. A Project without a Collaborator prints « This Project has no collaborator yet. », and a Release it doesn't find « Release not found. ». It takes a Release by `R-n` alone: anything else, or anything after it, gets the usage, before any call. It only reads: you add and remove Collaborators on the « Collaborateurs » page. A Collaborator's own token reads nothing of your Project, as with any command. Against a Specster older than the command, it says Specster is older than the CLI.
+
+`validation request R-12 v3 --to marc@cooperative.example --to sofia@studio.example` asks the Collaborators of these addresses, one `--to` each, to validate the v3 of R-12, with what comes on its standard input as its message, such as from a heredoc. It makes the very request that « Demander la validation » makes on the Release's page, one per version, « En attente », which shows there, on the Dashboard, in the lists and in « À valider » for its recipients: the version must be the Release's Current Spec Version, so that a version replaced meanwhile is never submitted unknowingly, and an invited Collaborator is a recipient as any other. An address repeated counts once, and is compared whatever its case, as when a Collaborator is added. The spaces and blank lines around the message are taken off, as on the page, and an empty standard input makes a request without a message. Once the request is made, it prints its confirmation, its recipients in the order of the request, as their accounts write their addresses, then says that Specster sends no email, and prints each email to send, one per language of its recipients' accounts, French first, word for word as « Copier l'e-mail » copies it on the page, its review link included; with two languages, each is titled by its own:
+
+```
+Validation of R-12 v3 requested from ines@cooperative.example, marc@cooperative.example and sofia@studio.example.
+Specster sends no email: send these yourself.
+
+## Email to send, in French
+
+À : ines@cooperative.example, marc@cooperative.example
+Objet : Validation demandée : Prêt de vélos (R-12 v3)
+
+Bonjour,
+…
+
+## Email to send, in English
+
+To: sofia@studio.example
+Subject: Validation requested: Prêt de vélos (R-12 v3)
+
+Hello,
+…
+```
+
+With a single email, it says « Specster sends no email: send this one yourself. », and the email is titled « ## Email to send ». Without a Release it can read, it prints the usage; without a version, or one written otherwise than `vN`, or `N`, the refusal of `load`, « Name the Spec Version by vN, such as v2. », and the usage; without `--to`, « Choose at least one collaborator. »; and a standard input that isn't UTF-8, « The message must be text encoded in UTF-8. », rather than a message changed unseen; all four before any call. Then come Specster's refusals, as they are, and nothing is requested: « Release not found. », « R-12 has no v9. », « R-11 is archived: unarchive it first. », « v2 is no longer the Current Spec Version of R-12: an older version can't be submitted. », « The validation of v1 has already been requested. », then an address that isn't a Collaborator's of the Project, which refuses the whole request, even with the others valid, « lou@cooperative.example is not a collaborator of this Project: no validation was requested. », or, naming them all in the order given, « lou@cooperative.example and noor@fjord.example are not collaborators of this Project: no validation was requested. », and last a message over 1 MB, « The message is 1.3 MB, for 1 MB at most. », or holding a null character, « The message contains a null character, which can't be saved. ». It does nothing else of a request: you cancel it, add or remove its recipients, and see its email again on the Release's page, and `load` writes where its Validation stands. A Collaborator's own token requests nothing in your Project. Against a Specster older than the command, it says Specster is older than the CLI.
 
 `interview add` and `spec-version add` take a Release: given a User Story, they print Specster's refusal, which names its Release or says how to create one. A Release with no User Story refuses both. An Archived Release is read-only but for its Tag, its Notes and its Labels, an Archived User Story but for its Notes and its Labels, and an Archived Sheet but for its links and its Labels: what they no longer accept prints Specster's refusal.
 
