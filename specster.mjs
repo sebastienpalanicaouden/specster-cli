@@ -855,15 +855,19 @@ async function addInterviewEntry([reference]) {
 }
 
 // Adds what comes on the standard input, HTML kept byte for byte, as the Release's next Spec Version. A User Story named
-// instead goes to Specster all the same, whose refusal says which Release to use.
+// instead goes to Specster all the same, whose refusal says which Release to use. When the version it replaces had a
+// request of validation, the new one having none, the line Specster writes of it comes under the confirmation, as it is,
+// « The validation of v3 was requested from …: v4 has none yet. »; nothing more without one, nor from a Specster older
+// than that line.
 async function addSpecVersion([reference]) {
   const target = namedUserStory(reference) ?? releaseAt(reference);
-  const { number } = await api(target.url, `${target.path}/v`, {
+  const { number, previousValidation } = await api(target.url, `${target.path}/v`, {
     method: "POST",
     body: await standardInput(),
     contentType: "text/html; charset=utf-8",
   });
   console.log(`${target.name} v${number} added: it is the Current Spec Version.`);
+  if (previousValidation) console.log(previousValidation);
 }
 
 // Adds what comes on the standard input, word for word, as the next Note of the User Story or the Release.
