@@ -7,10 +7,11 @@
 // sentences, reads its Roadmap, lists and creates its Releases, changes their groups and Tags, adds to their Interviews
 // and Spec Versions, writes their Notes, archives them and reads them, whole or as a Brief, or their meta-specs alone,
 // writes a User Story's Notes, gives it its Labels and archives it, lists and writes the Project's Tasks, marks them
-// done or back to do and links them to its User Stories, and lists, reads, creates and changes the Project's Sheets,
-// gives them their Labels and links them to its Tasks and to its User Stories, through Specster's API, with that token,
-// or the one SPECSTER_TOKEN gives. It also says its version, without Specster. It follows no redirection: should
-// Specster have moved to another address, it says how to reach it there, and sends it nothing.
+// done or back to do and links them to its User Stories, lists, reads, creates and changes the Project's Sheets, gives
+// them their Labels and links them to its Tasks and to its User Stories, lists the Project's Collaborators and asks them
+// to validate a Spec Version, through Specster's API, with that token, or the one SPECSTER_TOKEN gives. It also says
+// its version, without Specster. It follows no redirection: should Specster have moved to another address, it says how
+// to reach it there, and sends it nothing.
 
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -104,6 +105,13 @@ const USAGE = `Usage:
                                       links the Sheet to the Tasks and the User Stories
   specster sheet unlink <S-n> <T-n|US-n>…
                                       unlinks the Sheet from the Tasks and the User Stories
+  specster collaborator list [R-n]    prints the Project's collaborators, “invitation sent” after those who haven't
+                                      chosen their password yet, and, with R-n, “recipient of vN” after those the
+                                      version before its Current Spec Version was submitted to
+  specster validation request <R-n> <vN> --to <address> [--to <address>…]
+                                      requests the validation of the Release's Current Spec Version vN from the
+                                      collaborators, with the standard input as its message, then prints the email
+                                      to send them
   specster load <R-n> [vN]            prints the Release, whether it is frozen, “Validation of vN: …” and the changes
                                       requested once its Current Spec Version was submitted for validation, its User
                                       Stories with their Notes and their Tasks, the linked Sheets without their HTML,
@@ -164,13 +172,16 @@ function documentsLanguageRule(language) {
 // between « » and English between “ ”, that of what it only says in English alone, and what the CLI prints in English,
 // as it prints it; how specs and tickets cite a meta-spec, the version its Release is frozen on; that an agent writes no
 // spec of a Release that isn't frozen, warns the User and asks whether to carry on before writing the spec of a version
-// still pending validation or with changes requested, stops a ticket citing another version than the frozen one, never
-// freezes nor unfreezes a Release, and draws a grilling and a meta-spec on the Releases of its Base; how it loads a
-// meta-spec, connects the CLI by `specster login` when it isn't, links the folder again by `specster init` when Specster
-// moved, runs `init` when this section is outdated or its language no longer the account's, has the User update a CLI
-// older than this section, creates User Stories in the words of those already there, reads the Tasks, proposing what to
-// do next among them all, the Favorites first, which it never sets, and notes Tasks, archives a Release once delivered,
-// of the version its spec cites, and gives it its Tag.
+// still pending validation or with changes requested, has a Spec Version validated by the Project's Collaborators only
+// when the User asks, proposing the recipients and the message and creating the request only once the User says yes to
+// them, then giving the email to send, and proposes it on its own only right after `spec-version add` says the version
+// before had a request, stops a ticket citing another version than the frozen one, never freezes nor unfreezes a
+// Release, and draws a grilling and a meta-spec on the Releases of its Base; how it loads a meta-spec, connects the CLI
+// by `specster login` when it isn't, links the folder again by `specster init` when Specster moved, runs `init` when this
+// section is outdated or its language no longer the account's, has the User update a CLI older than this section,
+// creates User Stories in the words of those already there, reads the Tasks, proposing what to do next among them all,
+// the Favorites first, which it never sets, and notes Tasks, archives a Release once delivered, of the version its spec
+// cites, and gives it its Tag.
 const META_SPECS_HEADING = /^### Meta-specs[ \t]*$/m;
 const metaSpecsSection = (language) => [
   "### Meta-specs",
@@ -184,6 +195,7 @@ const metaSpecsSection = (language) => [
   "- Before implementing a ticket that cites a meta-spec, load that version: `specster load R-n vN`, or `npx --yes github:sebastienpalanicaouden/specster-cli load R-n vN` where `specster` isn't installed. When the CLI isn't connected, connect it as below rather than working from the ticket alone. Older specs and tickets name a User Story instead, which `specster load US-n vN` still reads, through its Release. Then compare the version the ticket cites with the one named by the state `load` writes under the Release's title, such as “Frozen on 8 December 2026 at 10:05: v2, on R-12 v2”: when the Release is frozen on another version, stop there, implement nothing, and tell the User, naming both versions. Otherwise, frozen on that version, “changed since” or not, or not frozen, carry on: a spec already written goes to its end.",
   "- Write no spec of a Release that isn't frozen. Before writing one, run `specster load R-n`, through `npx` as above, and read the state it writes under the Release's title. Write no spec, and tell the User what to do, when it says “Not frozen · out of the roadmap”: add it to the Roadmap, then freeze it; “Not frozen”: freeze it; “… · changed since”: freeze it again; or when the line under it says “Base not delivered yet: …”: deliver the Release it names first, or move this one above it in the Roadmap and freeze it again. Only “Frozen on …: vN, on …”, with no such line, lets you write the spec, which then cites that vN. When `load` writes no state under the title of a Release in progress, Specster is older than the Roadmap: tell the User it can't say yet whether the Release is frozen, and write the spec only if they ask you to. A Release without a meta-spec is never built: work with no screen to draw is done as a Task, outside any Release. These are rules you follow, not a lock: a spec already written goes to its end, and the User may always write one by hand.",
   "- Before writing a spec, read too the line “Validation of vN: …” that `specster load R-n` writes under the Release's state when its Current Spec Version was submitted for validation, and the changes requested under it. When that line names the version the spec will cite and says “pending” or “changes requested”, tell the User so, naming who and quoting the changes requested, then ask whether to carry on, such as “R-12 v2 is waiting for validation by a@b.fr. Carry on?”, and write the spec only once they say yes. With no such line, or one that says “validated” alone, say nothing. This is a warning, not a refusal: a spec already written goes to its end, and its tickets don't ask again.",
+  "- To have a Spec Version validated by the Project's Collaborators, only when the User asks you to: run `specster collaborator list R-n`, through `npx` as above, and propose as recipients those the User names, or else those it marks “recipient of vN”, as the version before was submitted to them; with neither, ask the User whom to ask. vN is the version the User names, or else the Current Spec Version. Write the message from that version's meta-spec, `specster spec R-n vN`, in the documents language, concise, in a few lines: what this version changes, and what you want an opinion on, with neither implementation details nor a recap of the Interview. Show the User the recipients and the message, show them again after each correction, and create the request only once they say yes to that final text, one yes for one request: `specster validation request R-n vN --to <address>`, one `--to` per recipient, the message on its standard input. Then tell them in one line whom it went to, and give them the email to send as the CLI prints it: Specster sends none. Follow nothing up: the answers are read with `specster load R-n`. Never propose a request on your own but in one case: right after `specster spec-version add` prints that the version before had one, such as “The validation of v1 was requested from a@b.fr: v2 has none yet.”, propose it in one line, such as “Request the validation of R-12 v2?”.",
   "- Never freeze a Release, nor unfreeze one, nor take a frozen Release out of the Roadmap, even when the User asks, through a browser you drive as well: tell them so, as they do it themselves, on the Release's page. The one exception is archiving a Release, once delivered or when the User has you cancel it, which unfreezes it and takes it out of the Roadmap.",
   "- A grilling and a meta-spec of a Release in the Roadmap start from the app as it will be once the Releases of its Base are delivered. Read them in the “## Base” section that `specster brief` and `specster load` print, never in your memory nor in the code, where they aren't yet. Of the Releases it names, load the meta-spec of each one that touches the screens of yours, and in doubt load it: `specster spec R-a vN`, the version its line names, which is its Current Spec Version, as `specster spec R-a` prints it. The real app is always read in the code. Under the header of the meta-spec you send, write those you read and those you set aside, such as « Lues : R-12 v2 ; écartées : R-13 v1 » or “Read: R-12 v2; set aside: R-13 v1”, with « aucune » or “none” for an empty side; a Base of “the real app” has no such line.",
   "- When the CLI says it isn't connected, “The CLI is not connected to …: run specster login.”, or that its stored token was refused, “The stored token was refused (deleted or revoked): run specster login.”, run `specster login` yourself, in the background, through `npx` as above. Give the User the code it prints, and ask them to check it on the page it opens in their browser, or at the address it prints when it opens none, then to approve it there. Once it prints “Signed in as …”, run your command again and carry on; should it exit with 1 instead, give the User its message. When the CLI says Specster moved, “Specster has moved: …”, run the `specster init` it gives yourself, then `specster login` as just said, giving the User its code and waiting for their approval, then run your command again; when it gives a new address to use instead, “Use the new address: …”, run your command again with that address. When the CLI says “The token of SPECSTER_TOKEN is refused: remove it or replace it.”, ask the User to remove `SPECSTER_TOKEN` or replace its token, in their own terminal rather than in the conversation: it comes before the token `specster login` stores.",
@@ -314,6 +326,8 @@ const COMMANDS = {
   "sheet edit": editSheet,
   "sheet link": linkSheet,
   "sheet unlink": unlinkSheet,
+  "collaborator list": listCollaborators,
+  "validation request": requestValidation,
   load,
   brief,
   spec,
@@ -845,15 +859,19 @@ async function addInterviewEntry([reference]) {
 }
 
 // Adds what comes on the standard input, HTML kept byte for byte, as the Release's next Spec Version. A User Story named
-// instead goes to Specster all the same, whose refusal says which Release to use.
+// instead goes to Specster all the same, whose refusal says which Release to use. When the version it replaces had a
+// request of validation, the new one having none, the line Specster writes of it comes under the confirmation, as it is,
+// « The validation of v3 was requested from …: v4 has none yet. »; nothing more without one, nor from a Specster older
+// than that line.
 async function addSpecVersion([reference]) {
   const target = namedUserStory(reference) ?? releaseAt(reference);
-  const { number } = await api(target.url, `${target.path}/v`, {
+  const { number, previousValidation } = await api(target.url, `${target.path}/v`, {
     method: "POST",
     body: await standardInput(),
     contentType: "text/html; charset=utf-8",
   });
   console.log(`${target.name} v${number} added: it is the Current Spec Version.`);
+  if (previousValidation) console.log(previousValidation);
 }
 
 // Adds what comes on the standard input, word for word, as the next Note of the User Story or the Release.
@@ -1264,6 +1282,88 @@ function namedSheet(reference) {
 // Where the API keeps the Sheet of this number in the Project.
 function sheetPath(project, number) {
   return `/api/projects/${project}/sheets/${number}`;
+}
+
+// The linked Project's Collaborators, one line each, in the order of its page « Collaborateurs », the most recently
+// added first: their address, then « · invitation sent » while they haven't chosen their password, and, given a
+// Release by R-n, « · recipient of v2 » when the version before its Current Spec Version was submitted to them and they
+// are still a Collaborator, as Specster says it, those that « Demander la validation » ticks beforehand and the agent
+// proposes. Without any, its own message. It only reads: adding and removing a Collaborator stay on that page. Anything
+// but R-n, or after it, gets the usage, before any call.
+async function listCollaborators(args) {
+  const release = optionalReleaseNumber(args);
+  const { url, project } = linkedProject();
+  const query = release === null ? "" : `?${new URLSearchParams({ release })}`;
+  const { collaborators } = await api(url, `/api/projects/${project}/collaborators${query}`);
+  if (collaborators.length === 0) {
+    console.log("This Project has no collaborator yet.");
+    return;
+  }
+  console.log(
+    collaborators
+      .map(({ email, invited, recipientOf }) =>
+        [
+          email,
+          ...(invited ? ["invitation sent"] : []),
+          ...(recipientOf === null ? [] : [`recipient of v${recipientOf}`]),
+        ].join(" · "),
+      )
+      .join("\n"),
+  );
+}
+
+// Asks the Collaborators of these addresses, one --to each, to validate the Spec Version vN of the Release, its Current
+// Spec Version, with what comes on the standard input as its message, read whole as note add reads it: Specster takes
+// off the spaces and blank lines around it, and an empty one makes a request without a message. It makes the request
+// that « Demander la validation » makes on the Release's page, by the same rules, and prints its confirmation, its
+// recipients in the order of the request, as their accounts write their addresses, then each email to send, as
+// Specster prepares it, as « Copier l'e-mail » copies it: Specster sends none. A Release it can't read gets the usage,
+// a version missing or written otherwise than vN, or N, the refusal of load, no --to « Choose at least one
+// collaborator. », the page's, and a standard input that isn't UTF-8 the refusal Specster gives a Note that isn't,
+// rather than a message changed unseen, all before any call; then Specster's refusals, as they are. It does nothing
+// else of a request: cancelling it, or changing its recipients, stays on the Release's page.
+async function requestValidation([reference, version, ...options]) {
+  const release = namedRelease(reference);
+  if (!release) throw new UserError(USAGE);
+  // Required, as `load` takes it when given.
+  const asked = askedVersion(version ?? "");
+  const to = [];
+  for (let index = 0; index < options.length; index += 2) {
+    if (options[index] !== "--to" || !options[index + 1]) throw new UserError(USAGE);
+    to.push(options[index + 1]);
+  }
+  if (to.length === 0) throw new UserError("Choose at least one collaborator.");
+  let message;
+  try {
+    message = new TextDecoder("utf-8", { fatal: true }).decode(await standardInput());
+  } catch {
+    throw new UserError("The message must be text encoded in UTF-8.");
+  }
+  const { recipients, emails } = await api(release.url, `${release.path}/validation`, {
+    method: "POST",
+    body: JSON.stringify({ version: asked, to, message }),
+    contentType: "application/json",
+  });
+  const several = emails.length > 1;
+  const printed = [
+    `Validation of ${release.name} v${asked} requested from ${new Intl.ListFormat(LOCALE).format(recipients)}.`,
+    `Specster sends no email: ${several ? "send these yourself" : "send this one yourself"}.`,
+  ];
+  for (const { language, text } of emails) {
+    const heading = several ? `## Email to send, in ${DOCUMENTS_LANGUAGES[language] ?? language}` : "## Email to send";
+    printed.push("", heading, "", text);
+  }
+  console.log(printed.join("\n"));
+}
+
+// The number of the Release a command that takes one or none names by R-n alone, in a linked folder, as written, null
+// when it names none. Anything else, or anything after it, gets the usage.
+function optionalReleaseNumber([reference, ...others]) {
+  if (others.length > 0) throw new UserError(USAGE);
+  if (reference === undefined) return null;
+  const number = /^R-([1-9][0-9]*)$/i.exec(reference)?.[1];
+  if (number === undefined) throw new UserError(USAGE);
+  return number;
 }
 
 // What an agent reads before working on the Release or the User Story. A User Story in a Release leads to it, as it holds
