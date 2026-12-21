@@ -110,8 +110,8 @@ const USAGE = `Usage:
                                       version before its Current Spec Version was submitted to
   specster validation request <R-n> <vN> --to <address> [--to <address>…]
                                       requests the validation of the Release's Current Spec Version vN from the
-                                      collaborators, with the standard input as its message, then prints the email
-                                      to send them
+                                      collaborators, with the standard input as its message, Specster sending them
+                                      the email, then prints whom it was sent to
   specster load <R-n> [vN]            prints the Release, whether it is frozen, “Validation of vN: …” and the changes
                                       requested once its Current Spec Version was submitted for validation, its User
                                       Stories with their Notes and their Tasks, the linked Sheets without their HTML,
@@ -1315,13 +1315,14 @@ async function listCollaborators(args) {
 // Asks the Collaborators of these addresses, one --to each, to validate the Spec Version vN of the Release, its Current
 // Spec Version, with what comes on the standard input as its message, read whole as note add reads it: Specster takes
 // off the spaces and blank lines around it, and an empty one makes a request without a message. It makes the request
-// that « Demander la validation » makes on the Release's page, by the same rules, and prints its confirmation, its
-// recipients in the order of the request, as their accounts write their addresses, then each email to send, as
-// Specster prepares it, as « Copier l'e-mail » copies it: Specster sends none. A Release it can't read gets the usage,
+// that « Demander la validation » makes on the Release's page, by the same rules, Specster sending each recipient the
+// email, and prints the lines Specster writes of it, as they are: « Sent to a@b.fr, c@d.fr. » for the recipients whose
+// email left, then, when there are some, « Not sent to e@f.fr: resend it from the Release's page. », the addresses in
+// the order of the request, exiting with 0 either way, as the request is made. A Release it can't read gets the usage,
 // a version missing or written otherwise than vN, or N, the refusal of load, no --to « Choose at least one
 // collaborator. », the page's, and a standard input that isn't UTF-8 the refusal Specster gives a Note that isn't,
 // rather than a message changed unseen, all before any call; then Specster's refusals, as they are. It does nothing
-// else of a request: cancelling it, or changing its recipients, stays on the Release's page.
+// else of a request: resending an email, cancelling it, or changing its recipients, stays on the Release's page.
 async function requestValidation([reference, version, ...options]) {
   const release = namedRelease(reference);
   if (!release) throw new UserError(USAGE);
@@ -1339,21 +1340,12 @@ async function requestValidation([reference, version, ...options]) {
   } catch {
     throw new UserError("The message must be text encoded in UTF-8.");
   }
-  const { recipients, emails } = await api(release.url, `${release.path}/validation`, {
+  const { lines } = await api(release.url, `${release.path}/validation`, {
     method: "POST",
     body: JSON.stringify({ version: asked, to, message }),
     contentType: "application/json",
   });
-  const several = emails.length > 1;
-  const printed = [
-    `Validation of ${release.name} v${asked} requested from ${new Intl.ListFormat(LOCALE).format(recipients)}.`,
-    `Specster sends no email: ${several ? "send these yourself" : "send this one yourself"}.`,
-  ];
-  for (const { language, text } of emails) {
-    const heading = several ? `## Email to send, in ${DOCUMENTS_LANGUAGES[language] ?? language}` : "## Email to send";
-    printed.push("", heading, "", text);
-  }
-  console.log(printed.join("\n"));
+  console.log(lines.join("\n"));
 }
 
 // The number of the Release a command that takes one or none names by R-n alone, in a linked folder, as written, null
