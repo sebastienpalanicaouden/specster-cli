@@ -9,9 +9,10 @@
 // writes a User Story's Notes, gives it its Labels and archives it, lists and writes the Project's Tasks, marks them
 // done or back to do and links them to its User Stories, lists, reads, creates and changes the Project's Sheets, gives
 // them their Labels and links them to its Tasks and to its User Stories, lists the Project's Collaborators and asks them
-// to validate a Spec Version, and lists and reads their Requests, through Specster's API, with that token, or the one
-// SPECSTER_TOKEN gives. It also says its version, without Specster. It follows no redirection: should Specster have
-// moved to another address, it says how to reach it there, and sends it nothing.
+// to validate a Spec Version, and lists and reads their Requests, creates one in their name and comments on them,
+// through Specster's API, with that token, or the one SPECSTER_TOKEN gives. It also says its version, without Specster.
+// It follows no redirection: should Specster have moved to another address, it says how to reach it there, and sends it
+// nothing.
 
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -115,6 +116,12 @@ const USAGE = `Usage:
   specster request list [--closed]    prints the open Requests of the Project's collaborators, or the closed ones with
                                       --closed, without their texts
   specster request load <D-n>         prints the Request, with its text and all its comments
+  specster request add --for <address> --title "<title>"
+                                      creates a Request in the name of the collaborator, with the standard input as its
+                                      text, which may be empty, Specster sending them the email, then prints whom it
+                                      was sent to
+  specster request comment <D-n>      adds the standard input as your comment on the Request, Specster sending the email
+                                      to its author and to those who commented on it, then prints whom it was sent to
   specster load <R-n> [vN]            prints the Release, whether it is frozen, “Validation of vN: …” and the changes
                                       requested once its Current Spec Version was submitted for validation, its User
                                       Stories with their Notes and their Tasks, the linked Sheets without their HTML,
@@ -334,6 +341,8 @@ const COMMANDS = {
   "validation request": requestValidation,
   "request list": listRequests,
   "request load": loadRequest,
+  "request add": addRequest,
+  "request comment": commentRequest,
   load,
   brief,
   spec,
@@ -1340,12 +1349,7 @@ async function requestValidation([reference, version, ...options]) {
     to.push(options[index + 1]);
   }
   if (to.length === 0) throw new UserError("Choose at least one collaborator.");
-  let message;
-  try {
-    message = new TextDecoder("utf-8", { fatal: true }).decode(await standardInput());
-  } catch {
-    throw new UserError("The message must be text encoded in UTF-8.");
-  }
+  const message = await textInput("The message");
   const { lines } = await api(release.url, `${release.path}/validation`, {
     method: "POST",
     body: JSON.stringify({ version: asked, to, message }),
@@ -1416,6 +1420,47 @@ async function loadRequest([reference, ...others]) {
   );
 }
 
+// Creates a Request in the name of the linked Project's Collaborator of the address --for gives, whatever its case,
+// under the title --title gives, with what comes on the standard input, even nothing, as its text: the very one that
+// « Créer la Demande » creates on the Project's page, which says who entered it. Prints its number, with the address as
+// the Collaborator's account has it, then the lines Specster writes of its email, as they are, « Sent to … » or « Not
+// sent to …: resend it from the Request's page. », exiting with 0 either way, as the Request is created. The options go
+// in either order; anything else, or an option given twice or without a value, gets the usage, and one missing the
+// refusal of the page, all before any call; then Specster's refusals, as they are, an empty address or title included.
+async function addRequest(args) {
+  const given = new Map();
+  for (let index = 0; index < args.length; index += 2) {
+    const [option, value] = args.slice(index, index + 2);
+    if (!["--for", "--title"].includes(option) || value === undefined || given.has(option)) throw new UserError(USAGE);
+    given.set(option, value);
+  }
+  if (!given.has("--for")) throw new UserError("Choose a collaborator.");
+  if (!given.has("--title")) throw new UserError("Give the Request a title.");
+  const { url, project } = linkedProject();
+  const created = await api(url, `/api/projects/${project}/requests`, {
+    method: "POST",
+    body: JSON.stringify({ for: given.get("--for"), title: given.get("--title"), text: await textInput("The text") }),
+    contentType: "application/json",
+  });
+  console.log([`D-${created.number} created for ${created.for}.`, ...created.lines].join("\n"));
+}
+
+// Adds what comes on the standard input as a comment on the Request, at the address of the Project's owner, whose token
+// it is, as « Commenter » does on its page, then prints the lines Specster writes of its emails, as `request add` does,
+// none when it tells no one. Neither command does anything else of a Request: closing, reopening, correcting and
+// deleting it, linking it to Tasks and resending its email stay on its page.
+async function commentRequest([reference, ...others]) {
+  const commented = requestAt(reference);
+  if (others.length > 0) {
+    throw new UserError(`Give the comment's text on the standard input, not as an argument.\n\n${USAGE}`);
+  }
+  const { lines } = await api(commented.url, `${commented.path}/comments`, {
+    method: "POST",
+    ...(await plainTextInput()),
+  });
+  console.log([`Comment added to ${commented.name}.`, ...lines].join("\n"));
+}
+
 // The author of a Request or of a comment, by the address they had, their account deleted since or not.
 function authorName({ email, deleted }) {
   return deleted ? `${email} (deleted account)` : email;
@@ -1440,7 +1485,7 @@ function requestAt(reference) {
   const number = /^D-([1-9][0-9]*)$/i.exec(reference ?? "")?.[1];
   if (!number) throw new UserError(`Name the Request by D-n.\n\n${USAGE}`);
   const { url, project } = linkedProject();
-  return { url, path: `/api/projects/${project}/requests/${number}` };
+  return { name: `D-${number}`, url, path: `/api/projects/${project}/requests/${number}` };
 }
 
 // The number of the Release a command that takes one or none names by R-n alone, in a linked folder, as written, null
@@ -1810,6 +1855,16 @@ function labelTargetAt(reference) {
 // The standard input as the body of a request, plain text that the API checks is UTF-8.
 async function plainTextInput() {
   return { body: await standardInput(), contentType: "text/plain; charset=utf-8" };
+}
+
+// The standard input as a text to send in JSON, named so in what refuses one that isn't UTF-8, in the words of the API,
+// rather than a text changed unseen.
+async function textInput(subject) {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(await standardInput());
+  } catch {
+    throw new UserError(`${subject} must be text encoded in UTF-8.`);
+  }
 }
 
 // Everything that comes on the standard input, as bytes: the API checks they are UTF-8.
