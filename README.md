@@ -1,6 +1,6 @@
 # specster-cli
 
-[Specster](https://specster.dev) from the command line, for a terminal or an agent such as Claude Code: connect it to Specster through your browser, link a folder to a Project, list its User Stories, create them and change their sentences, group them in Releases, read its Roadmap, read and add to a Release's Interview and Spec Versions, give it a Tag, write the Notes of a Release or a User Story, give them their Labels and archive them, and note the Project's Tasks, mark them done and link them to its User Stories, and list, read, create and change its Sheets, give them their Labels and link them to its Tasks and to its User Stories, those of a Release's User Stories named when it is loaded and given with their HTML in its Brief, and list its Collaborators, marking those the version before a Release's Current Spec Version was submitted to, and ask them to validate a Release's Current Spec Version, Specster sending them the email. A single file with no dependencies, for Node.js 20 or later.
+[Specster](https://specster.dev) from the command line, for a terminal or an agent such as Claude Code: connect it to Specster through your browser, link a folder to a Project, list its User Stories, create them and change their sentences, group them in Releases, read its Roadmap, read and add to a Release's Interview and Spec Versions, give it a Tag, write the Notes of a Release or a User Story, give them their Labels and archive them, and note the Project's Tasks, mark them done and link them to its User Stories, and list, read, create and change its Sheets, give them their Labels and link them to its Tasks and to its User Stories, those of a Release's User Stories named when it is loaded and given with their HTML in its Brief, and list its Collaborators, marking those the version before a Release's Current Spec Version was submitted to, and ask them to validate a Release's Current Spec Version, Specster sending them the email, and list and read their Requests. A single file with no dependencies, for Node.js 20 or later.
 
 ## Run it
 
@@ -141,6 +141,8 @@ specster sheet link S-n T-n|US-n…          # links the Sheet to the Tasks and 
 specster sheet unlink S-n T-n|US-n…        # unlinks it from them
 specster collaborator list [R-n]           # prints the Project's Collaborators, the most recently added first, « invitation sent » after those without a password yet, and, with R-n, « recipient of vN » after those the version before its Current Spec Version was submitted to
 specster validation request R-n vN --to <address>…  # asks the Collaborators of these addresses, one --to each, to validate the Release's Current Spec Version vN, with the standard input as its message, Specster sending them the email, then prints whom it was sent to
+specster request list [--closed]           # prints the open Requests of the Project's Collaborators, or the closed ones, without their texts
+specster request load D-n                  # prints the Request, with its text and all its comments
 specster load R-n [vN]                     # prints the Release, whether it is frozen, « Validation of vN: … » and the changes requested once its Current Spec Version was submitted for validation, its User Stories, their Tasks, their Sheets without their HTML, its Base, its Interview and a Spec Version, the Current one by default
 specster load US-n [vN]                    # prints the User Story's Release the same way, or, in none, its sentence, Notes and Tasks
 specster brief R-n                         # prints the Release's Brief: its User Stories with their Notes and Tasks, their Sheets with their HTML, its own Notes, and what isn't loaded, then its Base
@@ -248,6 +250,42 @@ Not sent to marc@cooperative.example: resend it from the Release's page.
 ```
 
 When no email left, it prints the second line alone. It prints no email to send: an email is resent on the Release's page alone. Without a Release it can read, it prints the usage; without a version, or one written otherwise than `vN`, or `N`, the refusal of `load`, « Name the Spec Version by vN, such as v2. », and the usage; without `--to`, « Choose at least one collaborator. »; and a standard input that isn't UTF-8, « The message must be text encoded in UTF-8. », rather than a message changed unseen; all four before any call. Then come Specster's refusals, as they are, and nothing is requested: « Release not found. », « R-12 has no v9. », « R-11 is archived: unarchive it first. », « v2 is no longer the Current Spec Version of R-12: an older version can't be submitted. », « The validation of v1 has already been requested. », then an address that isn't a Collaborator's of the Project, which refuses the whole request, even with the others valid, « lou@cooperative.example is not a collaborator of this Project: no validation was requested. », or, naming them all in the order given, « lou@cooperative.example and noor@fjord.example are not collaborators of this Project: no validation was requested. », and last a message over 1 MB, « The message is 1.3 MB, for 1 MB at most. », or holding a null character, « The message contains a null character, which can't be saved. »; past the 60 emails you trigger within an hour, « Too many emails sent: try again in an hour. ». It does nothing else of a request: you cancel it, add or remove its recipients, and resend an email that didn't leave on the Release's page, and `load` writes where its Validation stands. A Collaborator's own token requests nothing in your Project. Against a Specster older than the command, it says Specster is older than the CLI.
+
+A Request, « Demande », is what a Collaborator asks of you on the Project, with its comments. It goes by `D-n`, in a linked folder only. `request list` prints the open ones in the order of the Project's « Demandes » page, the most recent activity first, or, with `--closed`, the closed ones, the most recently closed first, two lines each and a blank line between them:
+
+```
+D-4 · Recevoir un rappel la veille
+From ines@cooperative.example · created on 22 December 2026 at 09:14 · last activity on 22 December 2026 at 11:40 · 1 comment · Tasks: T-12 · prévue
+
+D-3 · Le bouton « Réserver » est trop petit sur téléphone
+From marc@cooperative.example · created on 18 December 2026 at 08:30 · no comment · Tasks: T-9
+```
+
+The last activity, a comment or a reopening, is written only when there was one since the creation, « closed on … » takes its place for a closed Request, and the Tasks linked to it and its Labels, in alphabetical order, are there only when it has some. The dates are Paris's. Without any, it prints « This Project has no open Request. » or « This Project has no closed Request. ». Any argument but `--closed` gets the usage.
+
+`request load D-4` prints a Request whole, open or closed, with all its comments, the oldest first:
+
+````
+# D-4 · Recevoir un rappel la veille
+
+Open · prévue
+From ines@cooperative.example · entered by camille@atelier-velo.example · created on 22 December 2026 at 09:14
+Tasks: T-12
+
+```
+Plusieurs membres oublient leur réservation. Un e-mail la veille au soir suffirait.
+```
+
+## Comments
+
+### ines@cooperative.example · 22 December 2026 at 11:40
+
+```
+C'est bien ça, merci. Plutôt vers 18 h.
+```
+````
+
+« Closed on … » takes the place of « Open » once it is closed, « entered by … » says you entered it for its author, « · edited » follows the date of a Request or a comment corrected since, « (deleted account) » the address of an account deleted since, in `request list` too, and « No comment. » stands under « ## Comments » without any. A Request without a text has no block. Your Collaborators write these texts, so each comes in a code block that nothing in it can close, its fences longer than any run of backticks in it, as a Sheet's HTML in a Brief: a line of theirs written as the heading of a comment doesn't pass for a comment of yours. A Request the Project doesn't have gets « Request not found. », and anything but `D-n`, or anything after it, « Name the Request by D-n. » and the usage, before any call. Both commands only read, and change nothing of a Request, its last activity included. A Collaborator's own token reads none of your Project's. Against a Specster older than them, they say Specster is older than the CLI.
 
 `spec-version add R-12` prints « R-12 v4 added: it is the Current Spec Version. ». A new version always starts without a request of validation, as nothing is ever submitted on its own: when the version it replaces as the Current Spec Version had one, a line says so under that confirmation, as Specster writes it, naming all the recipients of that request, in its order, those removed from the Project since included once they had answered, as a pending request is taken from whoever is removed:
 

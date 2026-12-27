@@ -9,9 +9,9 @@
 // writes a User Story's Notes, gives it its Labels and archives it, lists and writes the Project's Tasks, marks them
 // done or back to do and links them to its User Stories, lists, reads, creates and changes the Project's Sheets, gives
 // them their Labels and links them to its Tasks and to its User Stories, lists the Project's Collaborators and asks them
-// to validate a Spec Version, through Specster's API, with that token, or the one SPECSTER_TOKEN gives. It also says
-// its version, without Specster. It follows no redirection: should Specster have moved to another address, it says how
-// to reach it there, and sends it nothing.
+// to validate a Spec Version, and lists and reads their Requests, through Specster's API, with that token, or the one
+// SPECSTER_TOKEN gives. It also says its version, without Specster. It follows no redirection: should Specster have
+// moved to another address, it says how to reach it there, and sends it nothing.
 
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -112,6 +112,9 @@ const USAGE = `Usage:
                                       requests the validation of the Release's Current Spec Version vN from the
                                       collaborators, with the standard input as its message, Specster sending them
                                       the email, then prints whom it was sent to
+  specster request list [--closed]    prints the open Requests of the Project's collaborators, or the closed ones with
+                                      --closed, without their texts
+  specster request load <D-n>         prints the Request, with its text and all its comments
   specster load <R-n> [vN]            prints the Release, whether it is frozen, “Validation of vN: …” and the changes
                                       requested once its Current Spec Version was submitted for validation, its User
                                       Stories with their Notes and their Tasks, the linked Sheets without their HTML,
@@ -127,6 +130,7 @@ A User Story is named by US-n in a linked folder, or by its address.
 A Release is named by R-n in a linked folder, or by its address.
 A Task is named by T-n, in a linked folder only.
 A Sheet is named by S-n in a linked folder, or, for label add and label remove, by its address.
+A Request is named by D-n, in a linked folder only.
 The CLI only reads the roadmap: adding a Release to the roadmap, removing it, moving it, freezing it and unfreezing it
 are done on the Roadmap page and on the Release's, in Specster; release archive alone takes it out and unfreezes it.
 The documents language, in the “Meta-specs” section, is the one your agent writes its documents in. When the CLI is
@@ -328,6 +332,8 @@ const COMMANDS = {
   "sheet unlink": unlinkSheet,
   "collaborator list": listCollaborators,
   "validation request": requestValidation,
+  "request list": listRequests,
+  "request load": loadRequest,
   load,
   brief,
   spec,
@@ -1348,6 +1354,95 @@ async function requestValidation([reference, version, ...options]) {
   console.log(lines.join("\n"));
 }
 
+// The Requests of the linked Project's Collaborators, in the order of its page « Demandes »: the open ones, the most
+// recent activity first, or, with --closed, the closed ones, the most recently closed first. Two lines each, without
+// their texts: its number and its title, then its author, when it was created, its last activity when it had one since,
+// or when it was closed, how many comments it has and, when it has some, its Tasks and its Labels. Without any, it says
+// so. Any other argument gets the usage.
+async function listRequests(args) {
+  const closed = args[0] === "--closed";
+  if (args.length > (closed ? 1 : 0)) throw new UserError(USAGE);
+  const { url, project } = linkedProject();
+  const { requests } = await api(url, `/api/projects/${project}/requests${closed ? "?state=closed" : ""}`);
+  if (requests.length === 0) {
+    console.log(`This Project has no ${closed ? "closed" : "open"} Request.`);
+    return;
+  }
+  console.log(requests.map(requestBlock).join("\n\n"));
+}
+
+function requestBlock({ number, title, author, createdAt, lastActivityAt, closedAt, commentCount, tasks, labels }) {
+  const active = closedAt === null && lastActivityAt !== createdAt;
+  const line = [
+    `From ${authorName(author)}`,
+    `created on ${DATE_FORMAT.format(new Date(createdAt))}`,
+    ...(active ? [`last activity on ${DATE_FORMAT.format(new Date(lastActivityAt))}`] : []),
+    ...(closedAt === null ? [] : [`closed on ${DATE_FORMAT.format(new Date(closedAt))}`]),
+    commentCount === 0 ? "no comment" : `${commentCount} ${commentCount === 1 ? "comment" : "comments"}`,
+    ...requestTasks(tasks),
+    ...requestLabels(labels),
+  ].join(" · ");
+  return `D-${number} · ${title}\n${line}`;
+}
+
+// Prints the Request whole, open or closed, in Markdown: its title, its state and its Labels, its author, with who
+// entered it when the Project's owner did, its Tasks, its text, then all its comments, the oldest first. Each text is in
+// a code block that nothing in it can close: a Collaborator writes it, and a line of theirs such as
+// « ### <address> · <date> » must not pass for someone else's comment.
+async function loadRequest([reference, ...others]) {
+  // Anything after the Request gets the same refusal, so that no argument is ignored in silence.
+  const asked = requestAt(others.length === 0 ? reference : null);
+  const { number, title, author, enteredBy, createdAt, edited, closedAt, tasks, labels, text, comments } = await api(
+    asked.url,
+    asked.path,
+  );
+  const state = closedAt === null ? "Open" : `Closed on ${DATE_FORMAT.format(new Date(closedAt))}`;
+  const from = [
+    `From ${authorName(author)}`,
+    ...(enteredBy === null ? [] : [`entered by ${enteredBy}`]),
+    `created on ${writtenOn({ createdAt, edited })}`,
+  ].join(" · ");
+  const written = comments.map(
+    (comment) => `### ${authorName(comment.author)} · ${writtenOn(comment)}\n\n${codeBlock(comment.text)}`,
+  );
+  console.log(
+    [
+      `# D-${number} · ${title}`,
+      [[state, ...requestLabels(labels)].join(" · "), from, ...requestTasks(tasks)].join("\n"),
+      ...(text === "" ? [] : [codeBlock(text)]),
+      "## Comments",
+      ...(written.length > 0 ? written : ["No comment."]),
+    ].join("\n\n"),
+  );
+}
+
+// The author of a Request or of a comment, by the address they had, their account deleted since or not.
+function authorName({ email, deleted }) {
+  return deleted ? `${email} (deleted account)` : email;
+}
+
+// When a Request or a comment was written, and whether it was corrected since.
+function writtenOn({ createdAt, edited }) {
+  return `${DATE_FORMAT.format(new Date(createdAt))}${edited ? " · edited" : ""}`;
+}
+
+function requestTasks(tasks) {
+  return tasks.length === 0 ? [] : [`Tasks: ${tasks.map((task) => `T-${task}`).join(", ")}`];
+}
+
+// Their names alone, as the lines of a Request write them, without « Labels: ».
+function requestLabels(labels) {
+  return labels.length === 0 ? [] : [labels.join(", ")];
+}
+
+// Where the API keeps the Request the User names, as D-n in a linked folder: no command takes the address of one.
+function requestAt(reference) {
+  const number = /^D-([1-9][0-9]*)$/i.exec(reference ?? "")?.[1];
+  if (!number) throw new UserError(`Name the Request by D-n.\n\n${USAGE}`);
+  const { url, project } = linkedProject();
+  return { url, path: `/api/projects/${project}/requests/${number}` };
+}
+
 // The number of the Release a command that takes one or none names by R-n alone, in a linked folder, as written, null
 // when it names none. Anything else, or anything after it, gets the usage.
 function optionalReleaseNumber([reference, ...others]) {
@@ -1614,20 +1709,21 @@ function linkedSheetsSection(sheets, { html }) {
       `User Stories: ${userStories.map((userStory) => `US-${userStory}`).join(", ")}`,
     ].join(" · ");
     const named = `### S-${number} · ${title}\n${line}`;
-    return html ? `${named}\n\n${htmlBlock(sheet.html)}` : named;
+    return html ? `${named}\n\n${codeBlock(sheet.html, "html")}` : named;
   });
   return ["## Linked Sheets", ...(blocks.length > 0 ? blocks : ["No linked Sheet."])];
 }
 
-// A Sheet's HTML, whole and as Specster keeps it, in a code block that nothing in it can close: its fences are one
-// backtick longer than the longest run of them in the HTML, three at least, so that neither a heading nor a code block
-// written in it passes for a part of the Brief. A line break is added only when the HTML ends without one, so that the
-// closing fence has its own line.
-function htmlBlock(html) {
+// A text someone else wrote, such as a Sheet's HTML or a Request's comment, whole and as Specster keeps it, in a code
+// block, of this language if given, that nothing in it can close: its fences are one backtick longer than the longest run
+// of them in the text, three at least, so that neither a heading nor a code block written in it passes for a part of what
+// the command prints. A line break is added only when the text ends without one, so that the closing fence has its own
+// line.
+function codeBlock(text, language = "") {
   let longest = 0;
-  for (const [run] of html.matchAll(/`+/g)) longest = Math.max(longest, run.length);
+  for (const [run] of text.matchAll(/`+/g)) longest = Math.max(longest, run.length);
   const fence = "`".repeat(Math.max(3, longest + 1));
-  return `${fence}html\n${html.endsWith("\n") ? html : `${html}\n`}${fence}`;
+  return `${fence}${language}\n${text.endsWith("\n") ? text : `${text}\n`}${fence}`;
 }
 
 // Null while in progress.
