@@ -9,8 +9,9 @@
 // writes a User Story's Notes, gives it its Labels and archives it, lists and writes the Project's Tasks, marks them
 // done or back to do and links them to its User Stories, lists, reads, creates and changes the Project's Sheets, gives
 // them their Labels and links them to its Tasks and to its User Stories, lists the Project's Collaborators and asks them
-// to validate a Spec Version, and lists and reads their Requests, creates one in their name and comments on them,
-// through Specster's API, with that token, or the one SPECSTER_TOKEN gives. It also says its version, without Specster.
+// to validate a Spec Version, and lists and reads their Requests, creates one in their name, comments on them and gives
+// them their Labels, through Specster's API, with that token, or the one SPECSTER_TOKEN gives. It also says its version,
+// without Specster.
 // It follows no redirection: should Specster have moved to another address, it says how to reach it there, and sends it
 // nothing.
 
@@ -79,11 +80,12 @@ const USAGE = `Usage:
   specster note add <US-n|R-n>        adds the standard input as a Note of the User Story or the Release
   specster note edit <US-n|R-n> <N>   replaces the text of Note N with the standard input
   specster note list <US-n|R-n>       prints the Notes of the User Story or the Release
-  specster label list                 prints the Labels of the User Stories, those of the Releases and those of the Sheets
-  specster label add <US-n|R-n|S-n> <name>…
-                                      gives the User Story, the Release or the Sheet Labels of its list
-  specster label remove <US-n|R-n|S-n> <name>…
-                                      takes Labels off the User Story, the Release or the Sheet
+  specster label list                 prints the Labels of the User Stories, those of the Releases, those of the Sheets
+                                      and those of the Requests
+  specster label add <US-n|R-n|S-n|D-n> <name>…
+                                      gives the User Story, the Release, the Sheet or the Request Labels of its list
+  specster label remove <US-n|R-n|S-n|D-n> <name>…
+                                      takes Labels off the User Story, the Release, the Sheet or the Request
   specster archive <US-n>             archives the User Story, if it is in no Release
   specster unarchive <US-n>           unarchives the User Story, if it is in no Release
   specster task list [--done] [--favorite]
@@ -125,11 +127,13 @@ const USAGE = `Usage:
   specster load <R-n> [vN]            prints the Release, whether it is frozen, “Validation of vN: …” and the changes
                                       requested once its Current Spec Version was submitted for validation, its User
                                       Stories with their Notes and their Tasks, the linked Sheets without their HTML,
-                                      its Base, its interview and a Spec Version, the Current one when vN is not given
+                                      the linked Requests without their texts, its Base, its interview and a Spec
+                                      Version, the Current one when vN is not given
   specster load <US-n> [vN]           prints the User Story's Release, or, in no Release, its sentence, its Notes and
                                       its Tasks
   specster brief <R-n>                prints the Release, its User Stories with their Notes and their Tasks, the
-                                      linked Sheets with their HTML, and its own Notes, then its Base
+                                      linked Sheets with their HTML, the linked Requests with their texts and all their
+                                      comments, and its own Notes, then its Base
   specster spec <R-n> [vN]            prints a meta-spec of the Release alone, the sentences of the User Stories it
                                       covers then its HTML, the Current Spec Version when vN is not given
 
@@ -922,14 +926,16 @@ async function listNotes([reference]) {
   console.log(listed.join("\n\n"));
 }
 
-// The linked Project's three lists of Labels, apart, each in alphabetical order, with their colors. A Specster older than
-// the Sheets' Labels serves their path as a Sheet's, which it doesn't find: the two others are then printed alone.
+// The linked Project's four lists of Labels, apart, each in alphabetical order, with their colors. A Specster older than
+// the Sheets' Labels serves their path as a Sheet's, which it doesn't find, and one older than the Requests doesn't
+// serve that of theirs: the others are then printed alone.
 async function listLabels() {
   const { url, project } = linkedProject();
-  const [ofUserStories, ofReleases, ofSheets] = await Promise.all([
+  const [ofUserStories, ofReleases, ofSheets, ofRequests] = await Promise.all([
     api(url, `/api/projects/${project}/labels`),
     api(url, `/api/projects/${project}/releases/labels`),
     api(url, `/api/projects/${project}/sheets/labels`, { ifNotFound: null }),
+    api(url, `/api/projects/${project}/requests/labels`, { ifNotFound: null }),
   ]);
   const lines = (labels) =>
     labels.length > 0 ? labels.map(({ name, color }) => `${name} · ${color}`) : ["No Label."];
@@ -940,19 +946,20 @@ async function listLabels() {
       "Release Labels:",
       ...lines(ofReleases.labels),
       ...(ofSheets ? ["Sheet Labels:", ...lines(ofSheets.labels)] : []),
+      ...(ofRequests ? ["Request Labels:", ...lines(ofRequests.labels)] : []),
     ].join("\n"),
   );
 }
 
-// Gives the User Story, the Release or the Sheet, archived or not, the Labels of its list the User names. Asking again
-// changes nothing.
+// Gives the User Story, the Release or the Sheet, archived or not, or the Request, open or closed, the Labels of its list
+// the User names. Asking again changes nothing. Specster sends no email of a Request's Labels.
 async function addLabels(args) {
   await changeLabels("add", args, (targetName, name, changed) =>
     changed ? `Label “${name}” added to ${targetName}.` : `${targetName} already had the Label “${name}”.`,
   );
 }
 
-// Takes the named Labels off the User Story, the Release or the Sheet. Asking again changes nothing.
+// Takes the named Labels off the User Story, the Release, the Sheet or the Request. Asking again changes nothing.
 async function removeLabels(args) {
   await changeLabels("remove", args, (targetName, name, changed) =>
     changed ? `Label “${name}” removed from ${targetName}.` : `${targetName} did not have the Label “${name}”.`,
@@ -987,9 +994,9 @@ async function unarchive([reference]) {
 
 // The linked Project's Tasks to do, or those done with --done, in the order of their tab on the Tasks page, so the
 // Favorites first among those to do, which Specster gives the most recently added first, Favorites or not: a block of
-// Markdown each, with its whole text, its state, its User Stories, its Sheets when it has some, and whether it is a
-// Favorite. With --favorite, the Favorites alone, which the CLI picks itself in what Specster gives; both options go
-// together, in either order, and any other argument, or one given twice, gets the usage. Without any, it says so.
+// Markdown each, with its whole text, its state, its User Stories, its Sheets and its Requests when it has some, and
+// whether it is a Favorite. With --favorite, the Favorites alone, which the CLI picks itself in what Specster gives;
+// both options go together, in either order, and any other argument, or one given twice, gets the usage. Without any, it says so.
 // A Specster older than the Favorites says of no Task that it is one: no mark, the order it gives, and no Favorite.
 async function listTasks(args) {
   const known = args.every((arg) => arg === "--done" || arg === "--favorite");
@@ -1012,11 +1019,12 @@ async function listTasks(args) {
   console.log(
     listed
       .map((task) =>
-        // A Specster older than the Sheets gives none.
+        // A Specster older than the Sheets, or than the Requests, gives none.
         taskBlock(task, {
           level: 2,
           userStories: task.userStories.map(userStoryPill),
           sheets: (task.sheets ?? []).map(sheetPill),
+          requests: (task.requests ?? []).map(requestPill),
         }),
       )
       .join("\n\n"),
@@ -1024,14 +1032,18 @@ async function listTasks(args) {
 }
 
 // A Task as a block of Markdown, under a heading of the level given: its number and its state, then a line with its
-// dates and, when given, its User Stories as they are written, its Sheets when some are given, and « Favorite » last
-// when it is one, as a Sheet's line in `sheet list`, then its whole text, as typed.
-function taskBlock({ number, text, favorite, createdAt, editedAt, doneAt }, { level, userStories, sheets = [] }) {
+// dates and, when given, its User Stories as they are written, its Sheets then its Requests when some are given, and
+// « Favorite » last when it is one, as a Sheet's line in `sheet list`, then its whole text, as typed.
+function taskBlock(
+  { number, text, favorite, createdAt, editedAt, doneAt },
+  { level, userStories, sheets = [], requests = [] },
+) {
   const state = doneAt === null ? "To do" : `Done on ${DAY_FORMAT.format(new Date(doneAt))}`;
   const line = [
     ...addedAndEditedDays({ createdAt, editedAt }),
     ...(userStories === undefined ? [] : [`User Stories: ${userStories.join(", ") || "none"}`]),
     ...(sheets.length === 0 ? [] : [`Sheets: ${sheets.join(", ")}`]),
+    ...(requests.length === 0 ? [] : [`Requests: ${requests.join(", ")}`]),
     ...(favorite === true ? ["Favorite"] : []),
   ].join(" · ");
   // Without the line break a heredoc ends with, which would double the blank line before the next Task.
@@ -1058,6 +1070,12 @@ function userStoryPill({ number, release, archivedAt }) {
 // until then.
 function sheetPill({ number, archivedAt }) {
   return archivedAt === null ? `S-${number}` : `S-${number} · Archived`;
+}
+
+// A Request linked to a Task, as its pill on the Tasks page shows it in English: « D-2 · Closed » once closed, « D-4 »
+// while it is open.
+function requestPill({ number, closedAt }) {
+  return closedAt === null ? `D-${number}` : `D-${number} · Closed`;
 }
 
 // Adds what comes on the standard input, word for word, as a Task to do in the linked Project, and prints its number
@@ -1382,7 +1400,7 @@ function requestBlock({ number, title, author, createdAt, lastActivityAt, closed
     `created on ${DATE_FORMAT.format(new Date(createdAt))}`,
     ...(active ? [`last activity on ${DATE_FORMAT.format(new Date(lastActivityAt))}`] : []),
     ...(closedAt === null ? [] : [`closed on ${DATE_FORMAT.format(new Date(closedAt))}`]),
-    commentCount === 0 ? "no comment" : `${commentCount} ${commentCount === 1 ? "comment" : "comments"}`,
+    countOfComments(commentCount),
     ...requestTasks(tasks),
     ...requestLabels(labels),
   ].join(" · ");
@@ -1406,16 +1424,13 @@ async function loadRequest([reference, ...others]) {
     ...(enteredBy === null ? [] : [`entered by ${enteredBy}`]),
     `created on ${writtenOn({ createdAt, edited })}`,
   ].join(" · ");
-  const written = comments.map(
-    (comment) => `### ${authorName(comment.author)} · ${writtenOn(comment)}\n\n${codeBlock(comment.text)}`,
-  );
   console.log(
     [
       `# D-${number} · ${title}`,
       [[state, ...requestLabels(labels)].join(" · "), from, ...requestTasks(tasks)].join("\n"),
-      ...(text === "" ? [] : [codeBlock(text)]),
+      ...requestText(text),
       "## Comments",
-      ...(written.length > 0 ? written : ["No comment."]),
+      ...(comments.length > 0 ? requestComments(comments, { level: 3 }) : ["No comment."]),
     ].join("\n\n"),
   );
 }
@@ -1471,6 +1486,24 @@ function writtenOn({ createdAt, edited }) {
   return `${DATE_FORMAT.format(new Date(createdAt))}${edited ? " · edited" : ""}`;
 }
 
+function countOfComments(count) {
+  return count === 0 ? "no comment" : `${count} ${count === 1 ? "comment" : "comments"}`;
+}
+
+// The text of a Request, in a code block that nothing in it can close, and nothing for one without a text.
+function requestText(text) {
+  return text === "" ? [] : [codeBlock(text)];
+}
+
+// The comments of a Request, the oldest first, each under a heading of the level given, its author and its date, with
+// its text in such a block too.
+function requestComments(comments, { level }) {
+  return comments.map(
+    (comment) =>
+      `${"#".repeat(level)} ${authorName(comment.author)} · ${writtenOn(comment)}\n\n${codeBlock(comment.text)}`,
+  );
+}
+
 function requestTasks(tasks) {
   return tasks.length === 0 ? [] : [`Tasks: ${tasks.map((task) => `T-${task}`).join(", ")}`];
 }
@@ -1482,10 +1515,22 @@ function requestLabels(labels) {
 
 // Where the API keeps the Request the User names, as D-n in a linked folder: no command takes the address of one.
 function requestAt(reference) {
+  const request = namedRequest(reference);
+  if (!request) throw new UserError(`Name the Request by D-n.\n\n${USAGE}`);
+  return request;
+}
+
+// Null when the reference is malformed, or an address.
+function namedRequest(reference) {
   const number = /^D-([1-9][0-9]*)$/i.exec(reference ?? "")?.[1];
-  if (!number) throw new UserError(`Name the Request by D-n.\n\n${USAGE}`);
+  if (!number) return null;
   const { url, project } = linkedProject();
-  return { name: `D-${number}`, url, path: `/api/projects/${project}/requests/${number}` };
+  return { name: `D-${number}`, url, path: requestPath(project, number) };
+}
+
+// Where the API keeps the Request of this number in the Project.
+function requestPath(project, number) {
+  return `/api/projects/${project}/requests/${number}`;
 }
 
 // The number of the Release a command that takes one or none names by R-n alone, in a linked folder, as written, null
@@ -1530,6 +1575,7 @@ async function loadedRelease(release, asked) {
     userStories,
     tasks,
     sheets,
+    requests,
     currentSpecVersion,
     specVersions,
     groupChange,
@@ -1563,6 +1609,7 @@ async function loadedRelease(release, asked) {
     ...userStoriesSection(userStories),
     ...linkedTasksSection(tasks, { ofRelease: true }),
     ...linkedSheetsSection(sheets, { html: false }),
+    ...linkedRequestsSection(requests, { whole: false }),
     ...baseSection(base),
     "## Interview",
     ...interview,
@@ -1592,26 +1639,27 @@ async function loadedUserStory(userStory, asked) {
 }
 
 // The Brief: what the Release says of its need, for an agent to read alone before a grilling, with the whole HTML of the
-// Sheets linked to its User Stories, then, last, its Base, which isn't part of the Brief: where a grilling starts from.
-// It says nothing of whether the Release is frozen. Its Interview is read only to count its Entries. Nothing is printed
-// unless all of it can be, but the warning of a CLAUDE.md older than the CLI, or in another documents language than the
+// Sheets linked to its User Stories, and the text and all the comments of the Requests its Tasks answer, then, last, its
+// Base, which isn't part of the Brief: where a grilling starts from. It says nothing of whether the Release is frozen.
+// Its Interview is read only to count its Entries. Nothing is printed unless all of it can be, but the warning of a CLAUDE.md older than the CLI, or in another documents language than the
 // account's, first.
 async function brief([reference, ...others]) {
   // Anything after the Release gets the same refusal, so that no argument is ignored in silence.
   const release = releaseAt(others.length === 0 ? reference : null);
   await warnOfOutdatedInstructions(release.url, release.linkedFolder);
-  const [{ number, title, archivedAt, userStories, tasks, sheets, currentSpecVersion, base }, { notes }, { entries }] =
-    await Promise.all([
-      releaseWithSheetsHtml(release),
-      api(release.url, `${release.path}/notes`),
-      api(release.url, `${release.path}/interview`),
-    ]);
+  const [answered, { notes }, { entries }] = await Promise.all([
+    releaseWithLinkedTexts(release),
+    api(release.url, `${release.path}/notes`),
+    api(release.url, `${release.path}/interview`),
+  ]);
+  const { number, title, archivedAt, userStories, tasks, sheets, requests, currentSpecVersion, base } = answered;
   console.log(
     [
       ...releaseHeading({ number, title, archivedAt }),
       ...userStoriesSection(userStories),
       ...linkedTasksSection(tasks, { ofRelease: true }),
       ...linkedSheetsSection(sheets, { html: true }),
+      ...linkedRequestsSection(requests, { whole: true }),
       "## Notes of the Release",
       ...(notes.length > 0 ? notes.map(noteLine) : ["This Release has no Note yet."]),
       ...notLoadedLine(entries.length, currentSpecVersion),
@@ -1653,18 +1701,28 @@ async function spec([reference, version, ...others]) {
   );
 }
 
-// The Release's answer, each of its Sheets with its HTML, read by the Sheet's own route once the answer names them, all
-// at once, and as bytes, so that a byte order mark at its start stays, as `sheet load` prints it.
-async function releaseWithSheetsHtml(release) {
+// The Release's answer, each of its Sheets with its HTML, and each of its Requests with its text and its comments, read
+// by their own routes once the answer names them, all at once: an HTML as bytes, so that a byte order mark at its start
+// stays, as `sheet load` prints it. A Specster older than the Sheets, or than the Requests, names none.
+async function releaseWithLinkedTexts(release) {
   const answered = await api(release.url, release.path);
-  if (answered.sheets === undefined) return answered;
-  const sheets = await Promise.all(
-    answered.sheets.map(async (sheet) => {
-      const html = await api(release.url, sheetPath(release.project, sheet.number), { as: "bytes" });
-      return { ...sheet, html: html.toString() };
-    }),
-  );
-  return { ...answered, sheets };
+  const [sheets, requests] = await Promise.all([
+    answered.sheets &&
+      Promise.all(
+        answered.sheets.map(async (sheet) => {
+          const html = await api(release.url, sheetPath(release.project, sheet.number), { as: "bytes" });
+          return { ...sheet, html: html.toString() };
+        }),
+      ),
+    answered.requests &&
+      Promise.all(
+        answered.requests.map(async (request) => {
+          const { text, comments } = await api(release.url, requestPath(release.project, request.number));
+          return { ...request, text, comments };
+        }),
+      ),
+  ]);
+  return { ...answered, sheets, requests };
 }
 
 // What the Brief leaves out, by a count and a number, nothing of their content, and no line when there is none of it.
@@ -1759,6 +1817,32 @@ function linkedSheetsSection(sheets, { html }) {
   return ["## Linked Sheets", ...(blocks.length > 0 ? blocks : ["No linked Sheet."])];
 }
 
+// The Requests a Release's Tasks answer, open or closed, as `load` and `brief` print them after its Sheets: each once, by
+// number, under its number and its title, then a line with its author, the day it was added, whether it was corrected
+// since, its state, how many comments it has, those of its Tasks that serve the Release, and its Labels when it has
+// some. With `whole`, as `brief` gives them, each is then followed by its text, if any, and by all its comments, which
+// `load` leaves out. Left out for a Specster older than the Requests, whose answer has none.
+function linkedRequestsSection(requests, { whole }) {
+  if (requests === undefined) return [];
+  const blocks = requests.flatMap((request) => {
+    const { number, title, author, createdAt, edited, closedAt, commentCount, tasks, labels } = request;
+    const line = [
+      `From ${authorName(author)}`,
+      `added on ${DAY_FORMAT.format(new Date(createdAt))}`,
+      ...(edited ? ["edited"] : []),
+      closedAt === null ? "open" : `closed on ${DAY_FORMAT.format(new Date(closedAt))}`,
+      countOfComments(commentCount),
+      ...requestTasks(tasks),
+      ...requestLabels(labels),
+    ].join(" · ");
+    const named = `### D-${number} · ${title}\n${line}`;
+    return whole
+      ? [named, ...requestText(request.text), ...requestComments(request.comments, { level: 4 })]
+      : [named];
+  });
+  return ["## Linked Requests", ...(blocks.length > 0 ? blocks : ["No linked Request."])];
+}
+
 // A text someone else wrote, such as a Sheet's HTML or a Request's comment, whole and as Specster keeps it, in a code
 // block, of this language if given, that nothing in it can close: its fences are one backtick longer than the longest run
 // of them in the text, three at least, so that neither a heading nor a code block written in it passes for a part of what
@@ -1842,12 +1926,15 @@ function userStoryOrReleaseAt(reference) {
   return target;
 }
 
-// Where the API keeps what a Label goes on, the User Story, the Release or the Sheet the User names: a Sheet by S-n or
-// F-n in a linked folder or by its address, which only the commands of Labels take.
+// Where the API keeps what a Label goes on, the User Story, the Release, the Sheet or the Request the User names: a Sheet
+// by S-n or F-n in a linked folder or by its address, which only the commands of Labels take, and a Request by D-n alone.
 function labelTargetAt(reference) {
-  const target = namedUserStory(reference) ?? namedRelease(reference) ?? namedSheet(reference);
+  const target =
+    namedUserStory(reference) ?? namedRelease(reference) ?? namedSheet(reference) ?? namedRequest(reference);
   if (!target) {
-    throw new UserError(`Name the User Story, the Release or the Sheet by US-n, R-n, S-n or its address.\n\n${USAGE}`);
+    throw new UserError(
+      `Name the User Story, the Release or the Sheet by US-n, R-n, S-n or its address, or the Request by D-n.\n\n${USAGE}`,
+    );
   }
   return target;
 }
