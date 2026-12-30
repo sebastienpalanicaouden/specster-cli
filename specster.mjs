@@ -7,11 +7,11 @@
 // sentences, reads its Roadmap, lists and creates its Releases, changes their groups and Tags, adds to their Interviews
 // and Spec Versions, writes their Notes, archives them and reads them, whole or as a Brief, or their meta-specs alone,
 // writes a User Story's Notes, gives it its Labels and archives it, lists and writes the Project's Tasks, marks them
-// done or back to do and links them to its User Stories, lists, reads, creates and changes the Project's Sheets, gives
-// them their Labels and links them to its Tasks and to its User Stories, lists the Project's Collaborators and asks them
-// to validate a Spec Version, and lists and reads their Requests, creates one in their name, comments on them and gives
-// them their Labels, through Specster's API, with that token, or the one SPECSTER_TOKEN gives. It also says its version,
-// without Specster.
+// done or back to do and links them to its User Stories, lists and reads its Task Groups, lists, reads, creates and
+// changes the Project's Sheets, gives them their Labels and links them to its Tasks and to its User Stories, lists the
+// Project's Collaborators and asks them to validate a Spec Version, and lists and reads their Requests, creates one in
+// their name, comments on them and gives them their Labels, through Specster's API, with that token, or the one
+// SPECSTER_TOKEN gives. It also says its version, without Specster.
 // It follows no redirection: should Specster have moved to another address, it says how to reach it there, and sends it
 // nothing.
 
@@ -98,6 +98,8 @@ const USAGE = `Usage:
   specster task undone <T-n>          puts the Task back to do
   specster task link <T-n> <US-n>…    links the Task to the User Stories
   specster task unlink <T-n> <US-n>…  unlinks the Task from the User Stories
+  specster task-group list [--done]   prints the Project's Task Groups, or those whose Tasks are all done with --done
+  specster task-group load <G-n>      prints the Task Group, with the whole text of its Tasks
   specster sheet list                 prints the Project's Sheets, those in progress then the archived ones
   specster sheet load <S-n>           prints the Sheet's HTML alone, with its number and its title on the standard error
   specster sheet create --title "<title>"
@@ -140,6 +142,7 @@ const USAGE = `Usage:
 A User Story is named by US-n in a linked folder, or by its address.
 A Release is named by R-n in a linked folder, or by its address.
 A Task is named by T-n, in a linked folder only.
+A Task Group is named by G-n, in a linked folder only.
 A Sheet is named by S-n in a linked folder, or, for label add and label remove, by its address.
 A Request is named by D-n, in a linked folder only.
 The CLI only reads the roadmap: adding a Release to the roadmap, removing it, moving it, freezing it and unfreezing it
@@ -337,6 +340,8 @@ const COMMANDS = {
   "task undone": markTaskToDo,
   "task link": linkTask,
   "task unlink": unlinkTask,
+  "task-group list": listTaskGroups,
+  "task-group load": loadTaskGroup,
   "sheet list": listSheets,
   "sheet load": loadSheet,
   "sheet create": createSheet,
@@ -996,9 +1001,10 @@ async function unarchive([reference]) {
 
 // The linked Project's Tasks to do, or those done with --done, in the order of their tab on the Tasks page, so the
 // Favorites first among those to do, which Specster gives the most recently added first, Favorites or not: a block of
-// Markdown each, with its whole text, its state, its User Stories, its Sheets and its Requests when it has some, and
-// whether it is a Favorite. With --favorite, the Favorites alone, which the CLI picks itself in what Specster gives;
-// both options go together, in either order, and any other argument, or one given twice, gets the usage. Without any, it says so.
+// Markdown each, with its whole text, its state, its User Stories, its Sheets and its Requests when it has some, its
+// Task Group when it is in one, and whether it is a Favorite. With --favorite, the Favorites alone, which the CLI picks
+// itself in what Specster gives; both options go together, in either order, and any other argument, or one given twice,
+// gets the usage. Without any, it says so.
 // A Specster older than the Favorites says of no Task that it is one: no mark, the order it gives, and no Favorite.
 async function listTasks(args) {
   const known = args.every((arg) => arg === "--done" || arg === "--favorite");
@@ -1018,34 +1024,37 @@ async function listTasks(args) {
     console.log(tasks.length === 0 ? "This Project has no Task yet." : none);
     return;
   }
-  console.log(
-    listed
-      .map((task) =>
-        // A Specster older than the Sheets, or than the Requests, gives none.
-        taskBlock(task, {
-          level: 2,
-          userStories: task.userStories.map(userStoryPill),
-          sheets: (task.sheets ?? []).map(sheetPill),
-          requests: (task.requests ?? []).map(requestPill),
-        }),
-      )
-      .join("\n\n"),
-  );
+  console.log(listed.map((task) => listedTaskBlock(task, task.group)).join("\n\n"));
+}
+
+// A Task as `task list` prints it, with what is linked to it, naming the Task Group given, if any: `task-group load`
+// gives none, as all its Tasks are in the one it prints. A Specster older than the Sheets, the Requests or the Task
+// Groups gives none of them.
+function listedTaskBlock(task, group) {
+  return taskBlock(task, {
+    level: 2,
+    userStories: task.userStories.map(userStoryPill),
+    sheets: (task.sheets ?? []).map(sheetPill),
+    requests: (task.requests ?? []).map(requestPill),
+    group,
+  });
 }
 
 // A Task as a block of Markdown, under a heading of the level given: its number and its state, then a line with its
-// dates and, when given, its User Stories as they are written, its Sheets then its Requests when some are given, and
-// « Favorite » last when it is one, as a Sheet's line in `sheet list`, then its whole text, as typed.
+// dates and, when given, its User Stories as they are written, its Sheets then its Requests when some are given, the
+// number of its Task Group when one is, and « Favorite » last when it is one, as a Sheet's line in `sheet list`, then its
+// whole text, as typed.
 function taskBlock(
   { number, text, favorite, createdAt, editedAt, doneAt },
-  { level, userStories, sheets = [], requests = [] },
+  { level, userStories, sheets = [], requests = [], group = null },
 ) {
   const state = doneAt === null ? "To do" : `Done on ${DAY_FORMAT.format(new Date(doneAt))}`;
   const line = [
     ...addedAndEditedDays({ createdAt, editedAt }),
-    ...(userStories === undefined ? [] : [`User Stories: ${userStories.join(", ") || "none"}`]),
+    ...(userStories === undefined ? [] : [userStoriesPart(userStories)]),
     ...(sheets.length === 0 ? [] : [`Sheets: ${sheets.join(", ")}`]),
     ...(requests.length === 0 ? [] : [`Requests: ${requests.join(", ")}`]),
+    ...(group === null ? [] : [`Group: G-${group}`]),
     ...(favorite === true ? ["Favorite"] : []),
   ].join(" · ");
   // Without the line break a heredoc ends with, which would double the blank line before the next Task.
@@ -1059,6 +1068,11 @@ function addedAndEditedDays({ createdAt, editedAt }) {
     `Added on ${DAY_FORMAT.format(new Date(createdAt))}`,
     ...(editedAt === null ? [] : [`edited on ${DAY_FORMAT.format(new Date(editedAt))}`]),
   ];
+}
+
+// The User Stories on the line of a Task or of a Task Group, as they are written, « none » without any.
+function userStoriesPart(userStories) {
+  return `User Stories: ${userStories.join(", ") || "none"}`;
 }
 
 // A User Story linked to a Task, as its pill on the Tasks page shows it in English: « US-26 · Archived » once archived,
@@ -1163,6 +1177,69 @@ function taskAt(reference) {
   return { name: `T-${number}`, url, path: `/api/projects/${project}/tasks/${number}` };
 }
 
+// The linked Project's Task Groups, in the order Specster gives them, that of the Tasks page: those of its tab of the
+// Tasks to do, the empty ones included, or, with --done, those whose Tasks are all done. Two lines each: its number and
+// its title, then its progress, all its Tasks, those to do then those done, its User Stories and, when it has some, its
+// Favorites to do, or « No Task ». Without any, it says so. Any other argument gets the usage.
+async function listTaskGroups(args) {
+  const done = args[0] === "--done";
+  if (args.length > (done ? 1 : 0)) throw new UserError(USAGE);
+  const { url, project } = linkedProject();
+  const { taskGroups } = await api(url, `/api/projects/${project}/task-groups${done ? "?state=done" : ""}`);
+  if (taskGroups.length === 0) {
+    console.log(`No Task Group ${done ? "done" : "to do"}.`);
+    return;
+  }
+  console.log(taskGroups.map(taskGroupBlock).join("\n\n"));
+}
+
+function taskGroupBlock({ number, title, tasks, userStories }) {
+  const heading = `G-${number} · ${title}`;
+  if (tasks.length === 0) return `${heading}\nNo Task`;
+  const favorites = tasks.filter(({ favorite, doneAt }) => favorite && doneAt === null);
+  const line = [
+    tasksDone(tasks),
+    `Tasks: ${taskNames(tasks)}`,
+    userStoriesPart(userStories.map(userStoryPill)),
+    ...(favorites.length === 0 ? [] : [`Favorite: ${taskNames(favorites)}`]),
+  ].join(" · ");
+  return `${heading}\n${line}`;
+}
+
+// Prints the Task Group in Markdown: its title, its progress and its User Stories, then each of its Tasks as `task list`
+// prints it, with its whole text, those to do then those done, without naming the group again. Of an empty one, its
+// title and « No Task » alone.
+async function loadTaskGroup([reference, ...others]) {
+  // Anything after the Task Group gets the same refusal, so that no argument is ignored in silence.
+  const asked = taskGroupAt(others.length === 0 ? reference : null);
+  const { number, title, tasks, userStories } = await api(asked.url, asked.path);
+  const line = [tasksDone(tasks), userStoriesPart(userStories.map(userStoryPill))].join(" · ");
+  console.log(
+    [
+      `# G-${number} · ${title}`,
+      ...(tasks.length === 0 ? ["No Task"] : [line, ...tasks.map((task) => listedTaskBlock(task))]),
+    ].join("\n\n"),
+  );
+}
+
+// The progress of a Task Group, « 1 of 3 Tasks done ».
+function tasksDone(tasks) {
+  const done = tasks.filter(({ doneAt }) => doneAt !== null).length;
+  return `${done} of ${tasks.length} ${tasks.length === 1 ? "Task" : "Tasks"} done`;
+}
+
+function taskNames(tasks) {
+  return tasks.map(({ number }) => `T-${number}`).join(", ");
+}
+
+// Where the API keeps the Task Group the User names, as G-n in a linked folder: it has no address of its own.
+function taskGroupAt(reference) {
+  const number = /^G-([1-9][0-9]*)$/i.exec(reference ?? "")?.[1];
+  if (!number) throw new UserError(`Name the Task Group by G-n.\n\n${USAGE}`);
+  const { url, project } = linkedProject();
+  return { url, path: `/api/projects/${project}/task-groups/${number}` };
+}
+
 // The linked Project's Sheets, those in progress in the order of its Sheets page, then the Archived Sheets: two lines
 // each, its number and its title, then its dates, as its page writes them in English, and, only when they apply,
 // « Favorite », when it was archived, its Tasks, its User Stories and its Labels. Without any, it says so.
@@ -1184,7 +1261,7 @@ function sheetBlock({ number, title, favorite, createdAt, editedAt, archivedAt, 
     ...(editedAt === null ? [] : [`edited on ${DATE_FORMAT.format(new Date(editedAt))}`]),
     ...(favorite ? ["Favorite"] : []),
     ...(archivedAt === null ? [] : [`Archived on ${DATE_FORMAT.format(new Date(archivedAt))}`]),
-    ...(tasks.length === 0 ? [] : [`Tasks: ${tasks.map((task) => `T-${task.number}`).join(", ")}`]),
+    ...(tasks.length === 0 ? [] : [`Tasks: ${taskNames(tasks)}`]),
     ...(userStories.length === 0
       ? []
       : [`User Stories: ${userStories.map((userStory) => `US-${userStory.number}`).join(", ")}`]),
