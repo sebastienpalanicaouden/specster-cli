@@ -7,10 +7,10 @@
 // sentences, reads its Roadmap, lists and creates its Releases, changes their groups and Tags, adds to their Interviews
 // and Spec Versions, writes their Notes, archives them and reads them, whole or as a Brief, or their meta-specs alone,
 // writes a User Story's Notes, gives it its Labels and archives it, lists and writes the Project's Tasks, marks them
-// done or back to do and links them to its User Stories, lists and reads its Task Groups, lists, reads, creates and
-// changes the Project's Sheets, gives them their Labels and links them to its Tasks and to its User Stories, lists the
-// Project's Collaborators and asks them to validate a Spec Version, and lists and reads their Requests, creates one in
-// their name, comments on them and gives them their Labels, through Specster's API, with that token, or the one
+// done or back to do and links them to its User Stories, lists, reads and writes its Task Groups, lists, reads, creates
+// and changes the Project's Sheets, gives them their Labels and links them to its Tasks and to its User Stories, lists
+// the Project's Collaborators and asks them to validate a Spec Version, and lists and reads their Requests, creates one
+// in their name, comments on them and gives them their Labels, through Specster's API, with that token, or the one
 // SPECSTER_TOKEN gives. It also says its version, without Specster.
 // It follows no redirection: should Specster have moved to another address, it says how to reach it there, and sends it
 // nothing.
@@ -100,6 +100,15 @@ const USAGE = `Usage:
   specster task unlink <T-n> <US-n>…  unlinks the Task from the User Stories
   specster task-group list [--done]   prints the Project's Task Groups, or those whose Tasks are all done with --done
   specster task-group load <G-n>      prints the Task Group, with the whole text of its Tasks
+  specster task-group create "<title>" [T-n…]
+                                      creates a Task Group in the Project, and adds the Tasks to it
+  specster task-group edit <G-n> --title "<title>"
+                                      changes the Task Group's title
+  specster task-group delete <G-n>    deletes the Task Group, without deleting its Tasks
+  specster task-group add <G-n> <T-n>…
+                                      adds Tasks to do to the Task Group, taking them out of the one they were in
+  specster task-group remove <G-n> <T-n>…
+                                      removes Tasks from the Task Group, without deleting them
   specster sheet list                 prints the Project's Sheets, those in progress then the archived ones
   specster sheet load <S-n>           prints the Sheet's HTML alone, with its number and its title on the standard error
   specster sheet create --title "<title>"
@@ -342,6 +351,11 @@ const COMMANDS = {
   "task unlink": unlinkTask,
   "task-group list": listTaskGroups,
   "task-group load": loadTaskGroup,
+  "task-group create": createTaskGroup,
+  "task-group edit": editTaskGroup,
+  "task-group delete": deleteTaskGroup,
+  "task-group add": addToTaskGroup,
+  "task-group remove": removeFromTaskGroup,
   "sheet list": listSheets,
   "sheet load": loadSheet,
   "sheet create": createSheet,
@@ -1209,9 +1223,8 @@ function taskGroupBlock({ number, title, tasks, userStories }) {
 // Prints the Task Group in Markdown: its title, its progress and its User Stories, then each of its Tasks as `task list`
 // prints it, with its whole text, those to do then those done, without naming the group again. Of an empty one, its
 // title and « No Task » alone.
-async function loadTaskGroup([reference, ...others]) {
-  // Anything after the Task Group gets the same refusal, so that no argument is ignored in silence.
-  const asked = taskGroupAt(others.length === 0 ? reference : null);
+async function loadTaskGroup(args) {
+  const asked = onlyTaskGroupAt(args);
   const { number, title, tasks, userStories } = await api(asked.url, asked.path);
   const line = [tasksDone(tasks), userStoriesPart(userStories.map(userStoryPill))].join(" · ");
   console.log(
@@ -1232,12 +1245,104 @@ function taskNames(tasks) {
   return tasks.map(({ number }) => `T-${number}`).join(", ");
 }
 
+// Creates a Task Group in the linked Project, with the Tasks to do named, if any, in one request: when one of them is
+// refused, no group is created. Without a title, Specster's refusal says to write one.
+async function createTaskGroup([title = "", ...references]) {
+  const numbers = references.length > 0 ? taskNumbers(references) : [];
+  const { url, project } = linkedProject();
+  const created = await api(url, `/api/projects/${project}/task-groups`, {
+    method: "POST",
+    body: JSON.stringify({ title, tasks: numbers }),
+    contentType: "application/json",
+  });
+  const name = `G-${created.number}`;
+  console.log([`${name} created: “${created.title}”.`, ...addedTaskLines(name, created.tasks)].join("\n"));
+}
+
+// Changes the Task Group's title, given with --title. The title it already has changes nothing.
+async function editTaskGroup(args) {
+  const { title, others } = titleOption(args);
+  if (title === undefined) {
+    throw new UserError(`Give the Task Group's new title with --title "<title>".\n\n${USAGE}`);
+  }
+  const group = onlyTaskGroupAt(others);
+  await api(group.url, group.path, {
+    method: "PUT",
+    body: JSON.stringify({ title }),
+    contentType: "application/json",
+  });
+  console.log(`${group.name} edited.`);
+}
+
+// Deletes the Task Group for good, and names its Tasks, which stay, in no group, when it has some.
+async function deleteTaskGroup(args) {
+  const group = onlyTaskGroupAt(args);
+  const { tasks } = await api(group.url, group.path, { method: "DELETE" });
+  const names = tasks.map((number) => `T-${number}`).join(", ");
+  console.log(`${group.name} deleted.${names && ` Its Tasks stay, in no group: ${names}.`}`);
+}
+
+// Adds the Tasks to do to the Task Group, all or none, taking them out of the group they were in. Asking again changes
+// nothing, even for a Task done since.
+async function addToTaskGroup([reference, ...references]) {
+  const group = taskGroupAt(reference);
+  console.log(addedTaskLines(group.name, await changeTasksOfGroup(group, "add", references)).join("\n"));
+}
+
+// Takes the Tasks, done or not, out of the Task Group, all or none, without deleting them. Asking again changes nothing.
+async function removeFromTaskGroup([reference, ...references]) {
+  const group = taskGroupAt(reference);
+  const tasks = await changeTasksOfGroup(group, "remove", references);
+  console.log(
+    tasks
+      .map(({ number, changed }) =>
+        changed ? `T-${number} removed from ${group.name}.` : `T-${number} was not in ${group.name}.`,
+      )
+      .join("\n"),
+  );
+}
+
+// One request for all the Tasks, so that one refused changes nothing for the others. Specster answers for each, once, in
+// the order the User named them.
+async function changeTasksOfGroup(group, change, references) {
+  const { tasks } = await api(group.url, `${group.path}/tasks`, {
+    method: "PATCH",
+    body: JSON.stringify({ [change]: taskNumbers(references) }),
+    contentType: "application/json",
+  });
+  return tasks;
+}
+
+// What adding Tasks to the Task Group of this name did to each, one line for each: added from no group, moved from
+// another one, or already there.
+function addedTaskLines(name, tasks) {
+  return tasks.map(({ number, changed, from }) => {
+    if (!changed) return `T-${number} was already in ${name}.`;
+    return from === null ? `T-${number} added to ${name}.` : `T-${number} moved from G-${from} to ${name}.`;
+  });
+}
+
+// The numbers of the Tasks a change of a Task Group names, all of them by T-n: the linked folder says which Project.
+function taskNumbers(references) {
+  const numbers = references.map((reference) => /^T-([1-9][0-9]*)$/i.exec(reference)?.[1]);
+  if (numbers.length === 0 || numbers.includes(undefined)) {
+    throw new UserError(`Name the Tasks by T-n.\n\n${USAGE}`);
+  }
+  return numbers.map(Number);
+}
+
+// The Task Group a command names alone: anything after it gets the same refusal, so that no argument is ignored in
+// silence.
+function onlyTaskGroupAt([reference, ...others]) {
+  return taskGroupAt(others.length === 0 ? reference : null);
+}
+
 // Where the API keeps the Task Group the User names, as G-n in a linked folder: it has no address of its own.
 function taskGroupAt(reference) {
   const number = /^G-([1-9][0-9]*)$/i.exec(reference ?? "")?.[1];
   if (!number) throw new UserError(`Name the Task Group by G-n.\n\n${USAGE}`);
   const { url, project } = linkedProject();
-  return { url, path: `/api/projects/${project}/task-groups/${number}` };
+  return { name: `G-${number}`, url, path: `/api/projects/${project}/task-groups/${number}` };
 }
 
 // The linked Project's Sheets, those in progress in the order of its Sheets page, then the Archived Sheets: two lines
